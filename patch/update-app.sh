@@ -1,10 +1,13 @@
 #!/bin/bash
-# Install a rebuilt GUI without changing its Documents permission identity.
+# Install a rebuilt GUI and its companions without changing the app identity.
 set -euo pipefail
 umask 077
 
 patch_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 build=${1:-"$patch_dir/../vendor/target/release/sheprd"}
+build_dir=$(dirname -- "$build")
+nearby=${2:-"$build_dir/sheprd-nearby"}
+companions=(acp automate nearby remote-control)
 identity=${SHEPRDPK_SIGN_IDENTITY:-Apple Development}
 app="$HOME/Applications/SheprdPK.app"
 bin="$app/Contents/MacOS/sheprd"
@@ -16,12 +19,31 @@ version=$(awk '/^## \[[0-9]+\.[0-9][0-9]\.[0-9]+\] - / { sub(/^## \[/, ""); sub(
     echo 'Expected an installed SheprdPK.app, a rebuilt sheprd and an Apple signing identity.' >&2
     exit 1
 }
+for companion in "${companions[@]}"; do
+    source_bin="$build_dir/sheprd-$companion"
+    if [[ "$companion" == nearby ]]; then source_bin=$nearby; fi
+    [[ -f "$source_bin" && -x "$source_bin" ]] || {
+        printf 'Missing rebuilt companion: %s\n' "$source_bin" >&2
+        exit 1
+    }
+done
 
 stage=$(mktemp -d "$HOME/Applications/.sheprdpk-update.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 candidate="$stage/SheprdPK.app"
 ditto "$app" "$candidate"
 install -m 755 "$build" "$candidate/Contents/MacOS/sheprd"
+for companion in "${companions[@]}"; do
+    source_bin="$build_dir/sheprd-$companion"
+    if [[ "$companion" == nearby ]]; then source_bin=$nearby; fi
+    primary="$candidate/Contents/MacOS/sheprd-$companion"
+    legacy="$candidate/Contents/MacOS/herdr-$companion"
+    # Replace in the staging bundle, even if a previous build used links.
+    rm -f -- "$primary" "$legacy"
+    install -m 755 "$source_bin" "$primary"
+    codesign --force --sign "$identity" --timestamp=none "$primary"
+    install -m 755 "$primary" "$legacy"
+done
 plutil -replace CFBundleShortVersionString -string "$version" "$candidate/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$candidate/Contents/Info.plist"
 codesign --force --sign "$identity" --timestamp=none "$candidate"

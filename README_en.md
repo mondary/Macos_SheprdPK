@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.11.08** · [Français](README.md) · [Changelog](CHANGELOG.md)
+Version **2026.11.09** · [Français](README.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK: the [Sheprd](https://github.com/sheprd-labs/sheprd) client and the local profiles that go with it. This repository holds both: the fork's source as a submodule, the configuration files and scripts beside it.
 
@@ -37,6 +37,15 @@ The bottom bar shows available provider quotas and detected system resources. Th
 
 ## Updating SheprdPK on this Mac
 
-From `vendor/`, build with `cargo build --locked --release -p sheprd-gpui --features moonframe`, then run `../patch/update-app.sh`. The script updates `~/Applications/SheprdPK.app`, backs up the old version, and relaunches the app and its remote helper without closing terminals.
+From `vendor/`, build the app and its companions:
+
+```sh
+cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate --features sheprd-gpui/moonframe
+target=$(rustc --print host-tuple)
+nearby=$(bash scripts/release/build-nearby.sh "$target")
+../patch/update-app.sh target/release/sheprd "$nearby"
+```
+
+The script updates `~/Applications/SheprdPK.app`, backs up the old version, and relaunches the app and its remote helper without closing terminals.
 
 Support this project on [Ko-fi](https://ko-fi.com/pouark).

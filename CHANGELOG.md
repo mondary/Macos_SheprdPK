@@ -19,6 +19,13 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.09] - 2026-11-25
+
+### Changed
+
+- Intègre Sheprd `v20261123.1` en conservant les profils PK, les groupes de projets, le panneau Details et les indicateurs natifs de Moonframe.
+- L’installation locale remplace et signe aussi les quatre compagnons macOS et leurs alias.
+
 ## [2026.11.08] - 2026-11-24
 
 ### Fixed
