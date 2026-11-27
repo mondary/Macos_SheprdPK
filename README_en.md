@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.11.09** · [Français](README.md) · [Changelog](CHANGELOG.md)
+Version **2026.11.12** · [Français](README.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK: the [Sheprd](https://github.com/sheprd-labs/sheprd) client and the local profiles that go with it. This repository holds both: the fork's source as a submodule, the configuration files and scripts beside it.
 
@@ -21,11 +21,11 @@ cd Macos_SheprdPK
 
 | Edit here | Path used by Sheprd |
 | --- | --- |
-| `patch/sheprd/` | `~/.config/sheprd` |
+| `patch/sheprd/` | Preserved legacy profile; not installed into official Sheprd |
 | `patch/sheprd-moonframe/` | `${XDG_CONFIG_HOME:-$HOME/.config}/sheprd-moonframe` |
-| `patch/.local/config-gpui.local.toml` | `${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config-gpui.local.toml` |
+| `patch/.local/config-gpui.local.toml` | `${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config-gpui-pk.local.toml` |
 
-`./patch/link-configs.sh` installs these links without overwriting existing files. If a destination exists and is not the correct link, move the original somewhere safe first. The last link is only created if the local configuration exists. Sheprd and the daemon keep their default settings paths.
+`./patch/link-configs.sh` installs PK links without overwriting existing files. It archives old links that injected the PK profile into official Sheprd. Both apps keep separate Moonframe profiles, preferences, window state and saved-tab files, so they can stay open together.
 
 The local TOML contains credentials and stays out of Git. The installed Material Icon Theme assets (`material/icons/`, `material/png/`, `material/material-icons.json`) also stay out of Git. Copy them from an existing installation to use the same icons on another machine.
 
@@ -36,6 +36,8 @@ In the right sidebar, **Git → Repositories** lets you select a local repositor
 The bottom bar shows available provider quotas and detected system resources. The steaming cup indicates that sleep is being prevented. Click the version number to open About or check for updates. A local build can check official releases without installing them. The **Details** button moves the pane on each click: right of the tabs, hidden, then left between the workspaces and the tabs. The choice is kept at the next launch.
 
 ## Updating SheprdPK on this Mac
+
+Check the [feature patches](patch/FEATURES.md) against the upstream base before building. For a new release, test patches individually and verify the PK interface before replacing the bundle.
 
 From `vendor/`, build the app and its companions:
 

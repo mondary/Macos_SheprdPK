@@ -62,8 +62,25 @@ if [[ -n "$old_requirement" ]]; then
     codesign --verify -R "=$old_requirement" "$candidate"
 fi
 
+owns_pid() {
+    [[ "$1" =~ ^[0-9]+$ ]] &&
+        /usr/sbin/lsof -a -p "$1" -d txt -Fn 2>/dev/null | /usr/bin/grep -Fxq "n$bin"
+}
 before=$("$bin" status --json) || [[ $? == 3 ]]
 old_pid=$(jq -r '.pid // empty' <<<"$before")
+if [[ -n "$old_pid" ]] && ! owns_pid "$old_pid"; then
+    # 2026.11.09 still used the official instance's control socket.
+    if /usr/bin/pgrep -f -x -- "$bin" >/dev/null; then
+        printf 'The PK GUI is running but does not own its control socket; quit SheprdPK first.\n' >&2
+        exit 1
+    fi
+    printf 'Another Sheprd GUI owns the saved tabs. Quit that GUI before updating SheprdPK.\n' >&2
+    exit 1
+fi
+if [[ -z "$old_pid" ]] && /usr/bin/pgrep -f -x -- '/Applications/Sheprd.app/Contents/MacOS/sheprd' >/dev/null; then
+    printf 'Quit the official Sheprd GUI before updating SheprdPK; it owns the saved tabs.\n' >&2
+    exit 1
+fi
 mkdir -p "$backups"
 backup=$(mktemp -d "$backups/update.XXXXXX")/SheprdPK.bundle-backup
 if [[ -n "$old_pid" ]]; then
@@ -88,11 +105,17 @@ printf 'Previous app saved at %s\n' "$backup"
 open -a "$app"
 
 for ((i = 0; i < 80; i++)); do
-    if running=$("$bin" status --json) && jq -e --arg old "$old_pid" '.pid and (.pid | tostring) != $old and (.windows | length > 0)' >/dev/null <<<"$running"; then
-        remote=$("$bin" remote status --json)
-        if jq -e '.enabled' >/dev/null <<<"$remote"; then
-            # Moving the bundle doesn't stop a running helper in the old copy.
-            "$bin" remote restart
+    if running=$("$bin" status --json) && jq -e --arg old "$old_pid" '.pid and (.pid | tostring) != $old and (.windows | length > 0)' >/dev/null <<<"$running" && owns_pid "$(jq -r .pid <<<"$running")"; then
+        # Remote control is shared with the official install. Don't restart
+        # its helper while the official GUI is open for side-by-side use.
+        if ! /usr/bin/pgrep -f -x -- "/Applications/Sheprd.app/Contents/MacOS/sheprd" >/dev/null; then
+            remote=$("$bin" remote status --json)
+            if jq -e '.enabled' >/dev/null <<<"$remote"; then
+                # Moving the bundle doesn't stop a running helper in the old copy.
+                "$bin" remote restart
+            fi
+        else
+            printf 'Official Sheprd is open; leaving its shared remote-control daemon untouched.\n'
         fi
         exit 0
     fi

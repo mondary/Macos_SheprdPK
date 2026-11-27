@@ -1,0 +1,1175 @@
+diff --git a/crates/sheprd-gpui/moonframe/app/main.luau b/crates/sheprd-gpui/moonframe/app/main.luau
+index 184167975..cb37bc388 100644
+--- a/crates/sheprd-gpui/moonframe/app/main.luau
++++ b/crates/sheprd-gpui/moonframe/app/main.luau
+@@ -6,6 +6,11 @@ local function region(name: string)
+ 	return ui.view { name = "sheprd", id = name, props = { region = name } }
+ end
+ 
++-- The title bar's change badge and its commits to push and pull, as the
++-- toolbox draws them.
++local diff_counts = use "diff-counts"
++local ahead_behind = use "ahead-behind"
++
+ -- The agents section's least height, and the room it always leaves the
+ -- worktrees above it.
+ local AGENTS_LEAST = 60
+@@ -38,6 +43,30 @@ local function handle(look: string?, axis: string)
+ 	}
+ end
+ 
++local function details_news(state: any)
++	return { to = "status", msg = { details_place = state.details_side, details_shown = state.details == true } }
++end
++
++local function cycle_details(state: any)
++	if not state.details then
++		state.details = true
++	elseif state.details_side == "left" then
++		state.details_side = "right"
++	else
++		state.details = false
++		state.details_side = "left"
++	end
++end
++
++local function details_pane(state: any)
++	return ui.pane {
++		size = 300,
++		min = 200,
++		visible = state.details,
++		ui.mount "details",
++	}
++end
++
+ -- What a hover, press or drag does to an edge's handle.
+ local function edge_look(look: string?, phase: string): string?
+ 	if phase == "hover" then
+@@ -51,27 +80,102 @@ local function edge_look(look: string?, phase: string): string?
+ 	return nil
+ end
+ 
++-- The focused worktree's git state at the title bar's end, as MonoCode shows
++-- it: the lines its changes add and remove, then the commits waiting to be
++-- pushed (↑) and pulled (↓), or a check when the working tree is clean.
++local function git_pending(sheprd: any, gitcounts: any, theme: any)
++	local focused
++	for _, workspace in sheprd.workspaces or {} do
++		if type(workspace) == "table" and workspace.focused then
++			focused = workspace
++		end
++	end
++	if not focused then
++		return false
++	end
++	local counts
++	if gitcounts and type(gitcounts.counts) == "table" then
++		local root = if type(focused.repo_key) == "string"
++			then string.match(focused.repo_key, "^(.*)/%.git$") or focused.repo_key
++			else nil
++		if root then
++			counts = gitcounts.counts[root]
++		end
++		-- The provider keys a checkout by its folder too; fall back to the
++		-- worktree's label when the repository key misses.
++		if counts == nil and type(focused.label) == "string" then
++			for key, value in gitcounts.counts do
++				if type(key) == "string" and string.match(key, "([^/]+)$") == focused.label then
++					counts = value
++					break
++				end
++			end
++		end
++	end
++	local items: any = {}
++	local added = counts and counts.added
++	local removed = counts and counts.removed
++	if type(added) == "number" and type(removed) == "number" and (added > 0 or removed > 0) then
++		table.insert(items, diff_counts { added = added, removed = removed, size = "small" })
++	end
++	local ahead = focused.ahead
++	local behind = focused.behind
++	if (type(ahead) == "number" and ahead > 0) or (type(behind) == "number" and behind > 0) then
++		table.insert(items, ahead_behind { ahead = ahead, behind = behind })
++	end
++	if #items == 0 then
++		-- A clean, synced worktree still says so, so the state stays visible.
++		if counts == nil then
++			return false
++		end
++		table.insert(items, ui.icon {
++			name = "check",
++			size = "small",
++			tooltip = "No uncommitted changes",
++			style = { color = theme.success or theme.muted },
++		})
++	end
++	return ui.row {
++		class = "sheprd-git-pending",
++		align = "center",
++		gap = "small",
++		shrink = false,
++		style = { padding = { x = 6 } },
++		table.unpack(items),
++	}
++end
++
+ return mod {
++	subscribe = { "provider/gitcounts" },
++
+ 	-- Sheprd's own window opens at 1200 by 780 too.
+ 	window = { size = { width = 1200, height = 780 }, titlebar = "hidden", traffic_lights = { x = 9, y = 9 } },
+ 
+ 	init = function(previous)
+ 		-- Sizes come from Sheprd as soon as it starts; the agents section's
+ 		-- height, as dragged, is kept across launches.
+-		return {
++		local state = {
+ 			activity_bar = 48,
+ 			agents = previous and previous.agents,
++			details = previous ~= nil and previous.details == true,
++			details_side = previous and previous.details_side or "right",
+ 			devices = 0,
+ 			header = 34,
+ 			height = 780,
+ 			left = 300,
+ 			status_bar = 24,
+-			titlebar = 0,
++			titlebar = false,
+ 		}
++		return state, { details_news(state) }
+ 	end,
+ 
+ 	update = function(state, msg)
+-		if type(msg) == "table" and msg.left then
++		if msg == "toggle-details" then
++			cycle_details(state)
++			return state, { details_news(state) }
++		elseif msg == "details-state" then
++			return state, { details_news(state) }
++		elseif type(msg) == "table" and msg.left then
+ 			-- Zero is meant: the activity bar turned off, or Zen mode hiding
+ 			-- the left column, and then neither is drawn.
+ 			state.activity_bar = msg.activity_bar
+@@ -80,7 +184,15 @@ return mod {
+ 			state.height = msg.height or state.height
+ 			state.left = msg.left
+ 			state.status_bar = msg.status_bar
+-			state.titlebar = msg.titlebar or 0
++			state.titlebar = msg.titlebar or false
++			if type(msg.details_toggle) == "boolean" then
++				local changed = state.native_details_toggle ~= nil and state.native_details_toggle ~= msg.details_toggle
++				state.native_details_toggle = msg.details_toggle
++				if changed then
++					cycle_details(state)
++					return state, { details_news(state) }
++				end
++			end
+ 		elseif type(msg) == "table" and msg.sidebar_width then
+ 			-- The column's edge: its handle here, the width in Sheprd.
+ 			-- Returning a table would replace the state, so the drag goes on
+@@ -113,9 +225,51 @@ return mod {
+ 	view = function(state, app)
+ 		local theme = app.sheprd_theme or {}
+ 		local sheprd = app.sheprd or {}
++		local pending = not state.titlebar and git_pending(sheprd, app.gitcounts, theme)
++		-- A host with a separate title-bar region reports its width, even
++		-- when zero. On older hosts an unknown region creates a second main
++		-- view (and a second window overlay).
++		local titlebar = state.titlebar and ui.row {
++			width = math.max(state.titlebar, 1),
++			height = state.header,
++			gap = "none",
++			region "titlebar",
++		}
+ 		-- The worktree and agent lists, unless a page or the rail takes
+ 		-- their place.
+ 		local lists = not sheprd.section and sheprd.sidebar_visible ~= false
++		local left = state.details_side == "left"
++		local terminals = ui.pane {
++			ui.column {
++				grow = true,
++				gap = "none",
++				-- The tabs and terminals, then over the tab strip's end, the
++				-- room it leaves free, the title bar's end (changes, branch,
++				-- account, the details toggle).
++				region "main",
++				-- The turns of the chat on screen, over its left gutter, where
++				-- Sheprd laid it out.
++				if sheprd.chat_turns
++					then ui.row {
++						float = { top = sheprd.chat_turns.top, left = sheprd.chat_turns.left },
++						width = sheprd.chat_turns.width,
++						height = sheprd.chat_turns.height,
++						gap = "none",
++						ui.mount "turns",
++					}
++					else false,
++				if pending or titlebar
++					then ui.row {
++						float = { top = 0, right = 0 },
++						height = state.header,
++						gap = "none",
++						align = "center",
++						pending,
++						titlebar,
++					}
++					else false,
++			},
++		}
+ 		return ui.column {
+ 			grow = true,
+ 			gap = "none",
+@@ -206,39 +360,11 @@ return mod {
+ 					grow = true,
+ 					gap = "none",
+ 					ui.hsplit {
+-						id = "body",
++						id = if left then "body-left" else "body-right",
+ 						divider = false,
+-						ui.pane {
+-							ui.column {
+-								grow = true,
+-								gap = "none",
+-								-- The tabs and terminals, then over the tab strip's
+-								-- end, the room it leaves free, the title bar's end
+-								-- (changes, branch, account, the details toggle).
+-								region "main",
+-								-- The turns of the chat on screen, over its left
+-								-- gutter, where Sheprd laid it out.
+-								if sheprd.chat_turns
+-									then ui.row {
+-										float = { top = sheprd.chat_turns.top, left = sheprd.chat_turns.left },
+-										width = sheprd.chat_turns.width,
+-										height = sheprd.chat_turns.height,
+-										gap = "none",
+-										ui.mount "turns",
+-									}
+-									else false,
+-								-- Drawn before Sheprd has measured it, so it can.
+-								ui.row {
+-									float = { top = 0, right = 0 },
+-									width = math.max(state.titlebar, 1),
+-									height = state.header,
+-									gap = "none",
+-									region "titlebar",
+-								},
+-							},
+-						},
+-						-- Opened by the toggle that ends Sheprd's title bar.
+-						ui.pane { size = 300, min = 200, visible = sheprd.details_visible == true, ui.mount "details" },
++						table.unpack(if left
++							then { details_pane(state), terminals }
++							else { terminals, details_pane(state) }),
+ 					},
+ 					ui.row { height = state.status_bar, shrink = false, gap = "none", style = { background = theme.surface }, ui.column { grow = true, gap = "none", ui.mount "status" } },
+ 				},
+diff --git a/crates/sheprd-gpui/moonframe/app/mods/status/main.luau b/crates/sheprd-gpui/moonframe/app/mods/status/main.luau
+index df6e2b0f9..29df28755 100644
+--- a/crates/sheprd-gpui/moonframe/app/mods/status/main.luau
++++ b/crates/sheprd-gpui/moonframe/app/mods/status/main.luau
+@@ -1,203 +1,93 @@
+--- The status bar: the connection, then the machine's load and quick commands.
+-
+-local function run(command: string)
+-	return { command = command }
+-end
+-
+--- A usage segment's height, and so the one line of them the bar shows.
+-local SEGMENT_HEIGHT = 20
+-
+--- Each usage provider's logo among Moonframe's bundled ones, which cannot
+--- draw Sheprd's own (`assets/icons/providers`); a robot for the rest.
+-local LOGOS = {
+-	amp = "agent-amp",
+-	claude = "agent-claude",
+-	codex = "agent-codex",
+-	copilot = "agent-copilot",
+-	cursor = "agent-cursor",
+-	factory = "agent-droid",
+-	gemini = "agent-gemini",
+-	grok = "agent-grok",
+-	kiro = "agent-kiro",
+-	mistral = "brand-mistral",
+-	ollama = "brand-ollama",
+-	opencode = "agent-opencode",
+-	qwencloud = "agent-qwen",
+-	xai = "agent-grok",
++local menu = use "menu"
++local OPTIONS = {
++	{ id = "about", label = "About SheprdPK", icon = "info" },
++	{ id = "update", label = "Check for Updates…", icon = "refresh-cw" },
+ }
+ 
+--- One provider's usage, as Sheprd's own bar draws it: its logo, a meter of
+--- the window closest to its limit, and the tightest windows' shares, each
+--- in its severity's color (`app.sheprd.usage`, src/usage/hosted.rs). A
+--- click opens its panel.
+-local function usage_segment(segment: any, theme: any)
+-	local row: any = {
+-		class = "usage-segment",
+-		align = "center",
+-		height = SEGMENT_HEIGHT,
+-		shrink = false,
+-		tooltip = segment.name,
+-		msg = { usage = segment.id },
+-		to = "provider:sheprd",
+-		style = { gap = 6, padding = { x = 6 }, radius = 4 },
+-		ui.icon { name = LOGOS[segment.id] or "bot", style = { color = theme.foreground } },
+-	}
+-	if segment.locked then
+-		table.insert(row, ui.icon { name = "lock", size = "small", style = { color = theme.muted } })
+-	end
+-	if segment.meter then
+-		table.insert(row, ui.row {
+-			width = 40,
+-			height = 5,
+-			shrink = false,
+-			style = { background = segment.meter.track, radius = 3 },
+-			ui.row { width = 40 * segment.meter.used, height = 5, style = { background = segment.meter.color, radius = 3 } },
+-		})
+-	end
+-	for index, label in segment.labels or {} do
+-		if index > 1 then
+-			table.insert(row, ui.text { "·", style = { color = theme.muted } })
+-		end
+-		table.insert(row, ui.text { label.text, style = { color = label.color } })
+-	end
+-	if segment.balance then
+-		table.insert(row, ui.text { segment.balance })
+-	end
+-	-- The numbers are the last good ones; the panel says why.
+-	if segment.stale then
+-		table.insert(row, ui.text { "!", style = { color = segment.stale_color } })
+-	end
+-	return ui.row(row)
+-end
+-
+--- The usage segments, then the button that reads them again; a host that
+--- could not be read says so while there is nothing older. The segments
+--- take what width the bar has left: they wrap onto a second line it clips,
+--- so one that does not fit hides whole, as in Sheprd's own bar, and the
+--- refresh button and the items after it stay in the window.
+-local function usage(state: any, theme: any)
+-	local segments: any = {
+-		class = "sheprd-usage-segments",
+-		align = "center",
+-		wrap = true,
+-		height = SEGMENT_HEIGHT,
+-		style = { gap = 4, clip = true },
++local function item(icon: string, text: string, color: string, msg: any, to: string, hint: string?)
++	return ui.row {
++		class = "status-item", align = "center", shrink = false,
++		msg = msg, to = to, tooltip = hint,
++		style = { gap = 5 },
++		ui.icon { name = icon, size = "large", style = { color = color } },
++		ui.text { text, style = { color = color } },
+ 	}
+-	for _, segment in state.segments do
+-		table.insert(segments, usage_segment(segment, theme))
+-	end
+-	local row: any = { class = "sheprd-usage", align = "center", style = { gap = 4 }, ui.row(segments) }
+-	if state.error then
+-		table.insert(row, ui.text { state.unavailable, tooltip = state.error, style = { color = theme.muted } })
+-	end
+-	table.insert(row, ui.row {
+-		class = "usage-refresh",
+-		align = "center",
+-		justify = "center",
+-		width = 18,
+-		height = 18,
+-		shrink = false,
+-		tooltip = state.refresh_label,
+-		msg = { usage_refresh = true },
+-		to = "provider:sheprd",
+-		style = { radius = 4 },
+-		ui.icon { name = "refresh-cw", size = "small", spin = state.busy == true, style = { color = theme.muted } },
+-	})
+-	return ui.row(row)
+ end
+ 
+--- The selected host's load as Sheprd's own bar draws it
+--- (`app.sheprd_load`, src/system_load/hosted.rs): CPU as a sparkline of its
+--- recent samples, memory as a meter, each with its share, in their
+--- severity's colors; the graphs only while the bar is detailed.
+-local function load_item(load: any)
+-	if load.unavailable then
+-		return ui.text { load.unavailable, style = { color = load.label_color } }
+-	end
+-	local function label(text: string)
+-		return ui.text { text, style = { color = load.label_color } }
+-	end
+-	local function share(value: number, color: string)
+-		return ui.text { `{math.floor(value + 0.5)}%`, style = { color = color } }
+-	end
+-	local cpu: any = { class = "sheprd-load-cpu", align = "center", shrink = false, style = { gap = 5 }, label(load.cpu_label) }
+-	if load.history then
+-		local bars: any = { class = "sheprd-sparkline", align = "end", height = 11, shrink = false, style = { gap = 1 } }
+-		for _, bar in load.history do
+-			table.insert(bars, if bar
+-				then ui.row { width = 2, height = math.max(11 * bar.value, 1), shrink = false, style = { background = bar.color, radius = 0.5 } }
+-				else ui.row { width = 2, height = 1, shrink = false, style = { background = load.track } })
+-		end
+-		table.insert(cpu, ui.row(bars))
+-	end
+-	if load.cpu then
+-		table.insert(cpu, share(load.cpu, load.cpu_color))
+-	end
+-	local row: any = { class = "sheprd-load", align = "center", shrink = false, style = { gap = 10 }, ui.row(cpu) }
+-	if load.memory then
+-		local memory: any = { class = "sheprd-load-memory", align = "center", shrink = false, style = { gap = 5 }, label(load.memory_label) }
+-		if load.meter then
+-			table.insert(memory, ui.row {
+-				width = 32,
+-				height = 5,
+-				shrink = false,
+-				style = { background = load.track, radius = 3 },
+-				ui.row { width = 32 * load.meter.used, height = 5, style = { background = load.meter.color, radius = 3 } },
+-			})
+-		end
+-		table.insert(memory, share(load.memory, load.memory_color))
+-		table.insert(row, ui.row(memory))
++local function details_item(state, theme)
++	local place = state.details_place or "right"
++	local icon, hint
++	if state.details_shown == false then
++		icon = if place == "left" then "panel-left-open" else "panel-right-open"
++		hint = `Details are hidden: click to show them on the {place}`
++	elseif place == "left" then
++		icon, hint = "panel-left", "Details on the left: click to move them to the right"
++	else
++		icon, hint = "panel-right", "Details on the right: click to hide them"
+ 	end
+-	return ui.row(row)
++	return item(icon, "Details", theme.subtext, "toggle-details", "shell", hint)
+ end
+ 
+-local function item(icon: string, text: string, color: string, msg: any, to: string?)
+-	return ui.row {
+-		class = "status-item",
+-		align = "center",
+-		shrink = false,
+-		msg = msg,
+-		to = to,
+-		style = { gap = 5 },
+-		-- As Sheprd's own bar: text at the UI size, icons a size up.
+-		ui.icon { name = icon, size = "large", style = { color = color } },
+-		ui.text { text, style = { color = color } },
++local function version_chip(state, version, theme)
++	return ui.popover {
++		open = state.choice ~= nil, side = "top", align = "end", width = 218, gap = 4,
++		dismiss = "close-version",
++		keys = { up = "move-version", down = "move-version", enter = "choose-version" },
++		content = menu { items = OPTIONS, highlighted = state.choice and OPTIONS[state.choice].id },
++		ui.row {
++			class = "status-item", align = "center", shrink = false,
++			msg = "toggle-version", tooltip = "About and updates",
++			style = { gap = 4, padding = { x = 6 }, radius = 4 },
++			ui.text { version, style = { color = theme.muted } },
++			ui.icon { name = "chevron-up", size = "small", style = { color = theme.muted } },
++		},
+ 	}
+ end
+ 
+ return mod {
+-	styles = {
+-		[".usage-segment:hover"] = { background = "secondary" },
+-		[".usage-refresh:hover"] = { background = "secondary" },
+-	},
+-
+-	init = function(previous)
+-		return previous or {}
++	styles = { [".status-item:hover"] = { background = "secondary" } },
++	init = function()
++		return {}, { { to = "shell", msg = "details-state" } }
+ 	end,
+-
+-	update = function() end,
+-
+-	view = function(_, app)
+-		local sheprd = app.sheprd or { agents = {} }
+-		local working = 0
+-		for _, agent in sheprd.agents do
+-			if agent.status == "working" then
+-				working += 1
++	update = function(state, msg)
++		if msg == "toggle-version" then
++			state.choice = if state.choice then nil else 1
++		elseif msg == "close-version" then
++			state.choice = nil
++		elseif type(msg) == "table" and msg.details_place ~= nil then
++			state.details_place = msg.details_place
++			state.details_shown = msg.details_shown == true
++		elseif msg == "move-version" and state.choice then
++			state.choice = 3 - state.choice
++		elseif state.choice then
++			local pick = if msg == "choose-version" then OPTIONS[state.choice].id
++				elseif type(msg) == "table" then msg.pick else nil
++			if pick == "about" or pick == "update" then
++				state.choice = nil
++				return state, { { to = "provider:sheprd", msg = if pick == "about"
++					then { command = "about" } else { check_for_updates = true } } }
+ 			end
+ 		end
++		return state
++	end,
++	view = function(state, app)
++		local sheprd = app.sheprd or {}
+ 		local theme = app.sheprd_theme or {}
+ 		return ui.row {
+-			class = "sheprd-status",
+-			grow = true,
+-			align = "center",
+-			style = { background = theme.surface, gap = 14, padding = { x = 12 } },
+-			if sheprd.status then item("circle-alert", sheprd.status, theme.danger) else false,
+-			if working > 0 then item("bot", `{working} working`, theme.accent) else false,
+-			if sheprd.usage then usage(sheprd.usage, theme) else false,
+-			ui.spacer(),
+-			if app.sheprd_load then load_item(app.sheprd_load) else false,
+-			item("palette", "Theme", theme.subtext, run "themes", "provider:sheprd"),
+-			item("command", "Commands", theme.subtext, run "command_palette", "provider:sheprd"),
++			class = "sheprd-status", grow = true, align = "stretch",
++			style = { background = theme.surface, gap = 14, padding = { left = 12, right = 12 } },
++			if sheprd.status_version then ui.column {
++				grow = true, gap = "none",
++				ui.view { name = "sheprd", id = "status-metrics", props = { region = "status-metrics" } },
++			} else ui.spacer(),
++			ui.row {
++				align = "center", shrink = false, style = { gap = 14 },
++				details_item(state, theme),
++				item("palette", "Theme", theme.subtext, { command = "themes" }, "provider:sheprd"),
++				item("keyboard", "Shortcuts", theme.subtext, { command = "keybindings" }, "provider:sheprd"),
++				item("command", "Commands", theme.subtext, { command = "command_palette" }, "provider:sheprd"),
++				version_chip(state, sheprd.status_version or "SheprdPK", theme),
++			},
+ 		}
+ 	end,
+ }
+diff --git a/crates/sheprd-gpui/moonframe/app/style.luau b/crates/sheprd-gpui/moonframe/app/style.luau
+index 345d214c8..f75b50db3 100644
+--- a/crates/sheprd-gpui/moonframe/app/style.luau
++++ b/crates/sheprd-gpui/moonframe/app/style.luau
+@@ -1,20 +1,71 @@
+--- Rows answer the pointer as Sheprd's do. How a selected row is marked
+--- depends on the sidebar layout, so `sheprd-row` draws it from
+--- `app.sheprd.layout`; colors here are the toolkit's, which follow Sheprd's
+--- theme: `muted` is its selection, `muted-foreground` its quiet text.
++-- MonoCode's shape, over Sheprd's MonoCode palette (themes/monocode).
++-- Colors come from the theme; this file is the geometry and the few
++-- interactive fills the toolkit would otherwise keep at Moonframe's defaults.
+ return style {
++	-- MonoCode's controls: 6px, cards 10px. The theme keeps its own colors.
++	radius = 6,
++
+ 	rules = {
++		-- Rows, tabs and toolbar buttons.
++		item = { radius = 6 },
++		["item:hover"] = { background = "#ffffff0d" },
++		["item:selected"] = { background = "#ffffff1a" },
++		button = { radius = 6 },
++		badge = { radius = 999 },
++
++		-- Fields: a 10% edge over a 3% wash, no heavy box.
++		input = {
++			background = "#ffffff08",
++			border = true,
++			border_color = "#ffffff1a",
++			radius = 6,
++			padding = { 5, 8 },
++		},
++		["input:hover"] = { border_color = "#ffffff26" },
++		["input:focus"] = { border_color = "#ffffff33" },
++		["input-placeholder"] = { color = "#ebebeb59" },
++		["input-selection"] = { background = "#4da3f559" },
++		["input-caret"] = { background = "#4da3f5" },
++
++		-- Floating surfaces: MonoCode's #1c1c1c, 10px, one soft shadow.
++		popover = {
++			background = "#1c1c1c",
++			radius = 10,
++			border = true,
++			border_color = "#ffffff1a",
++			shadow = "0 16 48 -8 #00000099",
++		},
++		tooltip = {
++			background = "#1c1c1c",
++			radius = 6,
++			border = true,
++			border_color = "#ffffff1a",
++			shadow = "0 8 24 -6 #00000080",
++		},
++
++		-- Panels as cards, and the hairline MonoCode draws between surfaces.
++		panel = { radius = 10, border = true, border_color = "#ffffff0b" },
++		["panel-header"] = { border = "none" },
++		divider = { background = "#ffffff0b" },
++		["overlay-backdrop"] = { background = "#000000", opacity = 0.35 },
++
++		-- The rows Sheprd's own shell draws.
+ 		[".worktree-tile"] = { radius = 6 },
+-		-- The worktrees head's fold and search, as small icon buttons are.
++		[".worktree-tile:selected"] = { background = "#ffffff1a" },
++		[".worktree-row:hover"] = { background = "#ffffff0d" },
++		[".agent-row:hover"] = { background = "#ffffff0d" },
++		[".activity-tile:hover"] = { background = "#ffffff0d" },
+ 		[".sheprd-head-tool"] = { radius = 6 },
+-		[".worktree-tile:selected"] = { background = "muted" },
+-		[".worktree-row:hover"] = { background = "secondary" },
+-		[".agent-row:hover"] = { background = "secondary" },
+-		[".activity-tile:hover"] = { background = "secondary" },
++		[".status-item:hover"] = { background = "#ffffff0d" },
++		[".sheprd-link:hover"] = { opacity = 0.75 },
++		[".usage-segment:hover"] = { background = "#ffffff0d" },
++		[".usage-refresh:hover"] = { background = "#ffffff0d" },
++
++		-- Edges: the hairline and its grip in MonoCode's accent.
++		[".sheprd-left-edge-line"] = { background = "#ffffff0b" },
++		[".sheprd-left-edge:hover"] = { background = "#4da3f559" },
+ 		-- The sparkles' button (the feedback mod's) as an activity tile.
+ 		[".feedback-button"] = { width = 32, height = 32, padding = 0, radius = 8, size = "title" },
+-		[".status-item:hover"] = { opacity = 0.75 },
+-		[".sheprd-link:hover"] = { opacity = 0.75 },
+ 		-- The device footer and its sheet, as Sheprd's own answer the pointer.
+ 		[".sheprd-device-picker:hover"] = { background = "secondary" },
+ 		[".sheprd-device-settings:hover"] = { background = "secondary" },
+@@ -23,10 +74,9 @@ return style {
+ 		[".sheprd-device-trash:hover"] = { background = "secondary" },
+ 		[".sheprd-device-activity:hover"] = { border_color = "muted-foreground" },
+ 		-- The left pane's edge: a hairline; the shell draws its handle.
+-		[".sheprd-left-edge-line"] = { background = "border" },
+ 		-- An edge's handle, as Sheprd's own (src/panel_resize/grip.rs): its
+ 		-- accent pill, 3 across, growing and easing in over 180ms.
+-		[".sheprd-grip"] = { background = "#78a9ff", radius = 999, opacity = 0, transition = "fade 180ms ease-out" },
++		[".sheprd-grip"] = { background = "#4da3f5", radius = 999, opacity = 0, transition = "fade 180ms ease-out" },
+ 		[".sheprd-grip-x"] = { width = 0, height = 3 },
+ 		[".sheprd-grip-y"] = { width = 3, height = 0 },
+ 		[".sheprd-grip-x:near"] = { width = 20, opacity = 0.35 },
+diff --git a/crates/sheprd-gpui/moonframe/tests/details.luau b/crates/sheprd-gpui/moonframe/tests/details.luau
+new file mode 100644
+index 000000000..688db5ec3
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/tests/details.luau
+@@ -0,0 +1,181 @@
++-- check-moonframe-details.sh supplies the production shell, status and details modules.
++local icon = "~/.cache/sheprd/images/fixture.png"
++local app = {
++	sheprd = {
++		workspaces = { { focused = true, id = "w", label = "repo", repo_key = "/repo/.git" } },
++		agents = { { workspace = "w", name = "agent in repo", pane = "p", status = "working" } },
++	},
++	sheprd_theme = { sidebar = "#345678" },
++	files = { available = true, path = "/repo", root = "repo", dirs = { [""] = { { name = "entry.txt" } } } },
++	gitcounts = { counts = { ["/repo"] = { icon = icon, changes = { { path = "changed.txt", status = "M" } } } } },
++	gitgraph = { commits = { { sha = "abc", parents = {}, subject = "first commit" } } },
++}
++
++local function find(node, predicate)
++	if type(node) ~= "table" or node.visible == false then return nil end
++	if predicate(node) then return node end
++	for _, child in ipairs(node) do
++		local hit = find(child, predicate)
++		if hit then return hit end
++	end
++	if node.type == "list" then
++		for i = 1, node.count do
++			local hit = find(node.row(i), predicate)
++			if hit then return hit end
++		end
++	end
++	return nil
++end
++
++local function text(node, label)
++	return find(node, function(n) return n.text == label or n.label == label end)
++end
++
++local function control(node, label)
++	return find(node, function(n) return n.msg ~= nil and text(n, label) end)
++end
++
++return mod {
++	styles = details.styles,
++	view = function()
++		local layout = shell.init(nil)
++		local function opened()
++			return find(shell.view(layout, app), function(n) return n.type == "mount" and n.mod == "details" end) ~= nil
++		end
++		local function status_toggle()
++			return control(status.view({}, app), "Details")
++		end
++		local toggle = assert(status_toggle(), "the status bar needs a Details button")
++		assert(toggle.to == "shell" and not opened())
++		shell.update(layout, toggle.msg)
++		assert(opened(), "status button did not open Details")
++		shell.update(layout, toggle.msg)
++		assert(not opened(), "status button did not close Details")
++		local function native_toggle(signal)
++			return shell.update(layout, {
++				left = 300, header = 34, activity_bar = 48, status_bar = 24,
++				titlebar = 0, details_toggle = signal,
++			})
++		end
++		native_toggle(false)
++		assert(not opened(), "the initial native signal must not toggle Details")
++		local _, native_news = native_toggle(true)
++		assert(opened() and status_toggle() and native_news[1].msg.details_place == "left")
++		native_toggle(true)
++		assert(layout.details_side == "left", "repeated geometry reports must not cycle Details")
++		native_toggle(false)
++		assert(opened() and layout.details_side == "right", "native and status buttons share the same cycle")
++		local bar = status.init(nil)
++		status.update(bar, "toggle-version")
++		local _, about = status.update(bar, "choose-version")
++		assert(about[1].msg.command == "about" and bar.choice == nil)
++		status.update(bar, "toggle-version")
++		status.update(bar, "move-version")
++		local _, check = status.update(bar, "choose-version")
++		assert(check[1].msg.check_for_updates == true and bar.choice == nil)
++		-- Exercise the real startup path after the native provider publishes.
++		app.sheprd.status_version = "2026.11.04"
++		local status_closed = status.view(bar, app)
++		status.update(bar, "toggle-version")
++		local status_menu = status.view(bar, app)
++		local pages = { status_closed, status_menu }
++
++		local main = function(n)
++			return n.type == "view" and n.name == "sheprd" and type(n.props) == "table" and n.props.region == "main"
++		end
++		local function details_side(tree)
++			local split = assert(find(tree, function(n)
++				return n.type == "hsplit" and (n.id == "body-left" or n.id == "body-right")
++			end), "missing the body split")
++			local column, tabs
++			for index, pane in ipairs(split) do
++				if find(pane, function(n) return n.type == "mount" and n.mod == "details" end) then column = index end
++				if find(pane, main) then tabs = index end
++			end
++			assert(tabs, "the terminals are missing")
++			if not column then return "hidden" end
++			return if column < tabs then "left" else "right"
++		end
++		local function details_icon()
++			local row = assert(control(status.view(bar, app), "Details"), "missing the Details button")
++			return assert(find(row, function(n) return n.type == "icon" end)).name
++		end
++		layout.details, layout.details_side = true, "right"
++		assert(details_side(shell.view(layout, app)) == "right")
++		local news = select(2, shell.update(layout, "toggle-details"))
++		assert(not layout.details and layout.details_side == "left", "a shown column hides first")
++		assert(news[1].to == "status" and news[1].msg.details_place == "left" and news[1].msg.details_shown == false)
++		assert(details_side(shell.view(layout, app)) == "hidden")
++		status.update(bar, news[1].msg)
++		assert(details_icon() == "panel-left-open", "a hidden column shows where a click opens it")
++		news = select(2, shell.update(layout, "toggle-details"))
++		assert(layout.details and news[1].msg.details_place == "left" and news[1].msg.details_shown == true)
++		table.insert(pages, shell.view(layout, app))
++		assert(details_side(pages[#pages]) == "left", "the column sits between the workspaces and the tabs")
++		status.update(bar, news[1].msg)
++		assert(details_icon() == "panel-left")
++		news = select(2, shell.update(layout, "toggle-details"))
++		assert(layout.details and news[1].msg.details_place == "right")
++		table.insert(pages, shell.view(layout, app))
++		assert(details_side(pages[#pages]) == "right")
++		status.update(bar, news[1].msg)
++		assert(details_icon() == "panel-right")
++		news = select(2, shell.update(layout, "details-state"))
++		assert(news[1].to == "status" and news[1].msg.details_place == "right")
++		layout.details = false
++		table.insert(pages, shell.view(layout, app))
++		assert(details_side(pages[#pages]) == "hidden" and details_icon() == "panel-right")
++
++		local state = details.init(nil)
++		local page = details.view(state, app)
++		for _, pair in { { "Files", "entry.txt" }, { "Agents", "agent in repo" }, { "Git", "changed.txt" } } do
++			local tab = assert(control(page, pair[1]), "missing tab: " .. pair[1])
++			state = details.update(state, tab.msg) or state
++			page = details.view(state, app)
++			assert(text(page, pair[2]), "missing content on " .. pair[1])
++			if pair[1] == "Agents" then
++				local function spinning()
++					local row = assert(control(details.view(state, app), "agent in repo"))
++					return find(row, function(n) return n.type == "icon" and n.spin end) ~= nil
++				end
++				assert(spinning(), "a working agent has no moving indicator")
++				for _, status in { "blocked", "done", "idle", "unknown" } do
++					app.sheprd.agents[1].status = status
++					assert(not spinning(), status .. " agent still has a moving indicator")
++				end
++			end
++			assert(find(page, function(n) return n.type == "image" and n.src == icon end), "missing project icon")
++			table.insert(pages, page)
++		end
++		assert(text(page, "No branch") and text(page, "History") and text(page, "first commit"), "incomplete Git page")
++		local workspace = app.sheprd.workspaces[1]
++		workspace.repo_key = nil
++		workspace.local_cwd = "/suite"
++		state = details.update(state, { topic = "provider/sheprd", value = app.sheprd })
++		local chrome = { path = "/suite/chrome", name = "chrome", branch = "main", dirty = false, count = 0 }
++		local mac = { path = "/suite/mac", name = "mac", branch = "dev", dirty = true, count = 1 }
++		local linux = { path = "/suite/linux", name = "linux", branch = "trunk", dirty = false, count = 0 }
++		app.repositories = { scope = "/suite", repos = { chrome, mac, linux }, selected = {
++			path = chrome.path, branch = chrome.branch, changes = {}, commits = {},
++		} }
++		page = details.view(state, app)
++		assert(text(page, "No uncommitted changes") and control(page, "chrome") and control(page, "linux"))
++		local next_state, sends = details.update(state, assert(control(page, "mac")).msg)
++		state = next_state
++		assert(sends[1].msg.repository == mac.path)
++		assert(text(details.view(state, app), "Reading repositories…"))
++		app.repositories.selected = {
++			path = mac.path, branch = mac.branch, dirty = true,
++			changes = { { path = "mac.txt", status = "M" } },
++			commits = { { sha = "def", parents = {}, subject = "mac commit" } },
++		}
++		page = details.view(state, app)
++		assert(text(page, "mac.txt") and text(page, "mac commit") and not text(page, "first commit"))
++		table.insert(pages, page)
++		workspace.local_cwd = "/different"
++		state = details.update(state, { topic = "provider/sheprd", value = app.sheprd })
++		assert(not text(details.view(state, app), "mac.txt"))
++		-- Hand all three views to Moonframe: invalid child properties are not errors until it reads the tree.
++		return ui.column(pages)
++	end,
++}
+diff --git a/crates/sheprd-gpui/src/caffeine.rs b/crates/sheprd-gpui/src/caffeine.rs
+index cabb4e5db..0561e74a5 100644
+--- a/crates/sheprd-gpui/src/caffeine.rs
++++ b/crates/sheprd-gpui/src/caffeine.rs
+@@ -100,6 +100,20 @@ pub(crate) fn cup(cx: &App) -> Cup {
+         .map_or(Cup::Off, |caffeine| caffeine.cup)
+ }
+ 
++/// Wake the hosted status bar only when the cup changes, not on every
++/// update to the agents the caffeine controller tracks.
++#[cfg(feature = "moonframe")]
++pub(crate) fn watch_cup(cx: &mut App, mut changed: impl FnMut() + 'static) -> gpui::Subscription {
++    let mut previous = cup(cx);
++    cx.observe_global::<Caffeine>(move |cx| {
++        let current = cup(cx);
++        if previous != current {
++            previous = current;
++            changed();
++        }
++    })
++}
++
+ /// Chooses what the next hold keeps awake. Called when the config loads and
+ /// reloads, so a click right after a Settings change uses the new scope.
+ pub(crate) fn set_scope(scope: AwakeScope, cx: &mut App) {
+diff --git a/crates/sheprd-gpui/src/window/host_regions.rs b/crates/sheprd-gpui/src/window/host_regions.rs
+index b956f6d2c..03b1d097d 100644
+--- a/crates/sheprd-gpui/src/window/host_regions.rs
++++ b/crates/sheprd-gpui/src/window/host_regions.rs
+@@ -5,6 +5,7 @@
+ 
+ use super::SheprdWindow;
+ use crate::fonts::StyledFont as _;
++use crate::session_model::Sessions;
+ use crate::sidebar::{ActivityPanel, BAR_WIDTH, SidebarMode};
+ use gpui::{AnyElement, AnyView, Context, Div, Empty, Window, div, prelude::*, px, rgb};
+ 
+@@ -24,6 +25,8 @@ pub enum Region {
+     Overlay,
+     Sidebar,
+     StatusBar,
++    #[cfg(feature = "moonframe")]
++    StatusMetrics,
+     /// What ends the title bar: the checkout's changes and branch, the
+     /// account, and the details toggle. The tab strips leave its room free.
+     TitleBar,
+@@ -33,6 +36,8 @@ pub enum Region {
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ pub struct Sizes {
+     pub activity_bar: f32,
++    /// Changes when the hosted title-bar Details button is pressed.
++    pub details_toggle: bool,
+     /// The device picker's height, or zero while it is hidden.
+     pub devices: f32,
+     pub header: f32,
+@@ -54,6 +59,7 @@ impl SheprdWindow {
+             } else {
+                 0.
+             },
++            details_toggle: self.details_visible,
+             devices: if self.device_footer_shown() {
+                 crate::sidebar::DEVICE_FOOTER_HEIGHT
+             } else {
+@@ -115,6 +121,11 @@ impl SheprdWindow {
+                 .region_root()
+                 .child(self.render_status_bar(cx))
+                 .into_any_element(),
++            #[cfg(feature = "moonframe")]
++            Region::StatusMetrics if self.status_bar_visible => self
++                .region_root()
++                .child(self.render_hosted_status_bar(cx))
++                .into_any_element(),
+             Region::TitleBar => self.render_titlebar_region(window, cx),
+             _ => Empty.into_any_element(),
+         }
+@@ -182,6 +193,20 @@ impl SheprdWindow {
+         window: &mut Window,
+         cx: &mut Context<Self>,
+     ) {
++        // The same foreground workspace as the sidebar, even when a kept
++        // workspace hides the daemon's focus. Never light for a background agent.
++        let sessions = self.sessions(self.selected_endpoint);
++        let kept = self.kept_in_front();
++        if let Some(workspace) = sessions.keyed().find_map(|(keeper, session)| {
++            session.workspace(Sessions::front_of(keeper, session, kept)?)
++        }) {
++            let rounded = cfg!(target_os = "macos") && !window.is_fullscreen();
++            root.extend([super::edge_light::frame(
++                workspace.status,
++                self.config.edge_light,
++                rounded,
++            )]);
++        }
+         root.extend(self.render_tab_ghost(cx));
+         root.extend(self.render_core_note(cx).map(IntoElement::into_any_element));
+         root.extend(self.render_toasts(window, cx));
+diff --git a/crates/sheprd-gpui/src/window/status_bar.rs b/crates/sheprd-gpui/src/window/status_bar.rs
+index 91163eaa4..6daff6800 100644
+--- a/crates/sheprd-gpui/src/window/status_bar.rs
++++ b/crates/sheprd-gpui/src/window/status_bar.rs
+@@ -44,13 +44,22 @@ impl SheprdWindow {
+     }
+ 
+     pub(crate) fn render_status_bar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
++        self.render_status_bar_items(true, cx)
++    }
++
++    #[cfg(feature = "moonframe")]
++    pub(crate) fn render_hosted_status_bar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
++        self.render_status_bar_items(false, cx)
++    }
++
++    fn render_status_bar_items(&self, controls: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+         let reports = self.live.reports_herdr_1(self.selected_core_answers());
+         let status = self.connection_message();
+         let items = self.config.status_bar;
+         let height = px(self.status_bar_height());
+         let usage = self.render_usage(cx);
+         let has_usage = usage.is_some();
+-        div()
++        let bar = div()
+             .id("connection-status")
+             .debug_selector(|| "connection-status".into())
+             .role(Role::Status)
+@@ -68,7 +77,7 @@ impl SheprdWindow {
+             .overflow_hidden()
+             .items_center()
+             .gap(px(6.))
+-            .px_3()
++            .when(controls, |bar| bar.px_3())
+             .bg(self.fill().panel(self.theme.surface))
+             .text_color(rgb(self.theme.foreground))
+             .children(self.render_agent_model(cx))
+@@ -134,78 +143,81 @@ impl SheprdWindow {
+             .children(self.render_gpu_load())
+             .children(self.render_network_quality(cx))
+             .children(self.machines_status(cx))
+-            .children(self.caffeine_button(items.keep_awake, cx))
+-            .when(items.theme.shown(), |bar| {
+-                bar.child(
+-                    self.status_button(
+-                        "status-theme",
+-                        glyph("icons/theme.svg", self.theme.foreground),
+-                        fl!("status-bar-theme"),
+-                        items.theme,
+-                    )
+-                    .on_click(cx.listener(|this, _, window, cx| {
+-                        this.open_theme_picker(window, cx);
+-                    })),
++            .children(self.caffeine_button(items.keep_awake || !controls, cx));
++        if !controls {
++            return bar;
++        }
++        bar.when(items.theme.shown(), |bar| {
++            bar.child(
++                self.status_button(
++                    "status-theme",
++                    glyph("icons/theme.svg", self.theme.foreground),
++                    fl!("status-bar-theme"),
++                    items.theme,
+                 )
+-            })
+-            .when(items.shortcuts.shown(), |bar| {
+-                bar.child(
+-                    self.status_button(
+-                        "status-keybinds",
+-                        glyph("icons/keyboard.svg", self.theme.foreground),
+-                        fl!("status-bar-shortcuts"),
+-                        items.shortcuts,
+-                    )
+-                    .on_click(cx.listener(|this, _, window, cx| {
+-                        this.open_keybinds(window, cx);
+-                    })),
++                .on_click(cx.listener(|this, _, window, cx| {
++                    this.open_theme_picker(window, cx);
++                })),
++            )
++        })
++        .when(items.shortcuts.shown(), |bar| {
++            bar.child(
++                self.status_button(
++                    "status-keybinds",
++                    glyph("icons/keyboard.svg", self.theme.foreground),
++                    fl!("status-bar-shortcuts"),
++                    items.shortcuts,
+                 )
+-            })
+-            .when(items.report_issue.shown(), |bar| {
+-                bar.child(
+-                    self.status_button(
+-                        "report-issue",
+-                        self.issue_ring(),
+-                        fl!("status-bar-report-issue"),
+-                        items.report_issue,
+-                    )
+-                    .on_click(cx.listener(|this, _, _, cx| this.open_report_issue(cx))),
++                .on_click(cx.listener(|this, _, window, cx| {
++                    this.open_keybinds(window, cx);
++                })),
++            )
++        })
++        .when(items.report_issue.shown(), |bar| {
++            bar.child(
++                self.status_button(
++                    "report-issue",
++                    self.issue_ring(),
++                    fl!("status-bar-report-issue"),
++                    items.report_issue,
+                 )
+-            })
+-            .child(
+-                div()
+-                    .id("status-version")
+-                    .debug_selector(|| "status-version".into())
+-                    .map(|control| {
+-                        self.chrome_stop(crate::window::chrome_focus::Region::StatusBar, control)
+-                    })
+-                    .role(Role::Button)
+-                    .aria_label(if self.updater.update_available() {
+-                        fl!("status-bar-update-available")
+-                    } else {
+-                        fl!("status-bar-version", version = APP_VERSION)
+-                    })
+-                    .flex_none()
+-                    .whitespace_nowrap()
+-                    .cursor_pointer()
+-                    .hover(|s| s.bg(rgb(self.theme.active)))
+-                    // A waiting update is the one status here worth
+-                    // interrupting for, so it takes the accent color
+-                    // the rest of the chrome reserves for chosen rows.
+-                    .text_color(rgb(if self.updater.update_available() {
+-                        self.theme.primary()
+-                    } else {
+-                        self.theme.muted
+-                    }))
+-                    .child(if self.updater.update_available() {
+-                        fl!("status-bar-update-available")
+-                    } else {
+-                        APP_VERSION.to_owned()
+-                    })
+-                    .on_click(cx.listener(|this, _, window, cx| {
+-                        this.open_app_update(false, window, cx);
+-                    })),
++                .on_click(cx.listener(|this, _, _, cx| this.open_report_issue(cx))),
+             )
++        })
++        .child(
++            div()
++                .id("status-version")
++                .debug_selector(|| "status-version".into())
++                .map(|control| {
++                    self.chrome_stop(crate::window::chrome_focus::Region::StatusBar, control)
++                })
++                .role(Role::Button)
++                .aria_label(if self.updater.update_available() {
++                    fl!("status-bar-update-available")
++                } else {
++                    fl!("status-bar-version", version = APP_VERSION)
++                })
++                .flex_none()
++                .whitespace_nowrap()
++                .cursor_pointer()
++                .hover(|s| s.bg(rgb(self.theme.active)))
++                // A waiting update is the one status here worth
++                // interrupting for, so it takes the accent color
++                // the rest of the chrome reserves for chosen rows.
++                .text_color(rgb(if self.updater.update_available() {
++                    self.theme.primary()
++                } else {
++                    self.theme.muted
++                }))
++                .child(if self.updater.update_available() {
++                    fl!("status-bar-update-available")
++                } else {
++                    APP_VERSION.to_owned()
++                })
++                .on_click(cx.listener(|this, _, window, cx| {
++                    this.open_app_update(false, window, cx);
++                })),
++        )
+     }
+ 
+     /// The focused agent's model, from the `model` and `effort` tokens its
+@@ -357,6 +369,11 @@ impl SheprdWindow {
+         }
+     }
+ 
++    pub(crate) fn toggle_caffeine(cx: &mut Context<Self>) {
++        let report = Self::caffeine_report(cx);
++        crate::caffeine::toggle(cx, report);
++    }
++
+     #[cfg(target_os = "macos")]
+     fn machines_status(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+         self.render_machines_status(cx)
+@@ -446,10 +463,7 @@ impl SheprdWindow {
+                     fl!("status-bar-awake-system-off")
+                 }
+             }))
+-            .on_click(cx.listener(|_, _, _, cx| {
+-                let report = Self::caffeine_report(cx);
+-                crate::caffeine::toggle(cx, report);
+-            }))
++            .on_click(cx.listener(|_, _, _, cx| Self::toggle_caffeine(cx)))
+             .on_mouse_down(
+                 MouseButton::Right,
+                 cx.listener(|_, _, _, cx| {
+diff --git a/scripts/check-moonframe-details.sh b/scripts/check-moonframe-details.sh
+new file mode 100755
+index 000000000..ec53a61f9
+--- /dev/null
++++ b/scripts/check-moonframe-details.sh
+@@ -0,0 +1,29 @@
++#!/bin/sh
++# Exercise the actual panel modules with a focused worktree; never load a user's profile.
++set -eu
++if [ "$#" -ne 2 ]; then
++    echo "usage: $0 MOONFRAME_BINARY MOONFRAME_TOOLBOX_DIR" >&2
++    exit 2
++fi
++root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
++toolbox=$(CDPATH='' cd -- "$2" && pwd)
++app="$root/crates/sheprd-gpui/moonframe/app"
++mkdir -p "$root/target"
++fixture=$(mktemp -d "$root/target/moonframe-details.XXXXXX")
++trap 'rm -rf "$fixture"' EXIT
++mkdir "$fixture/components"
++ln -s "$toolbox"/components/* "$fixture/components/"
++ln -sf "$app/components/sheprd-status-dot.luau" "$app/components/sheprd-repository-picker.luau" "$fixture/components/"
++cp "$toolbox/style.luau" "$fixture/style.luau"
++module() {
++    printf 'local %s = (function()\n' "$1"
++    cat "$app/$2"
++    printf '\nend)()\n'
++}
++{
++    module shell main.luau
++    module status mods/status/main.luau
++    module details mods/details/main.luau
++    cat "$app/../tests/details.luau"
++} > "$fixture/main.luau"
++"$1" --no-user --check "$fixture"

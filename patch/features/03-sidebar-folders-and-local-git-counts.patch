@@ -1,0 +1,2699 @@
+diff --git a/crates/sheprd-gpui/src/config/sidebar_style.rs b/crates/sheprd-gpui/src/config/sidebar_style.rs
+index 025175f27..301e7c078 100644
+--- a/crates/sheprd-gpui/src/config/sidebar_style.rs
++++ b/crates/sheprd-gpui/src/config/sidebar_style.rs
+@@ -140,6 +140,9 @@ pub struct SidebarStyle {
+     pub device_footer: DeviceFooter,
+     /// A colour per host, keyed by the host's display name, as `0xRRGGBB`.
+     pub hosts: BTreeMap<String, u32>,
++    /// Directories whose open workspace heads a fold containing the
++    /// workspaces opened directly beneath them on disk.
++    pub workspace_groups: Vec<String>,
+     pub overrides: SidebarOverrides,
+     /// `ports_count`: the number of the user's servers on the bar's Ports
+     /// icon, which keeps a light scan of this computer's ports running.
+@@ -158,6 +161,7 @@ impl Default for SidebarStyle {
+             coordinator_suffix: None,
+             device_footer: DeviceFooter::default(),
+             hosts: BTreeMap::new(),
++            workspace_groups: Vec::new(),
+             overrides: SidebarOverrides::default(),
+             select: SelectMode::default(),
+         }
+@@ -190,6 +194,7 @@ pub(super) struct SidebarSettings {
+     pub(super) change_counts: ChangeCounts,
+     pub(super) coordinator_suffix: Option<String>,
+     pub(super) hosts: BTreeMap<String, String>,
++    pub(super) workspace_groups: Vec<String>,
+     pub(super) activity_bar: Option<bool>,
+     pub(super) automations: Option<bool>,
+     pub(super) ports_count: Option<bool>,
+@@ -224,6 +229,12 @@ impl SidebarSettings {
+                 .map(str::to_owned),
+             device_footer: self.device_footer,
+             hosts,
++            workspace_groups: self
++                .workspace_groups
++                .iter()
++                .map(|root| root.trim().trim_end_matches(['/', '\\']).to_owned())
++                .filter(|root| !root.is_empty())
++                .collect(),
+             overrides: self.overrides,
+             select: self.select,
+         })
+@@ -268,6 +279,7 @@ impl<'de> Deserialize<'de> for SidebarSettings {
+                         "automations" => settings.automations = Some(map.next_value()?),
+                         "ports_count" => settings.ports_count = Some(map.next_value()?),
+                         "hosts" => settings.hosts = map.next_value()?,
++                        "workspace_groups" => settings.workspace_groups = map.next_value()?,
+                         _ => {
+                             map.next_value::<serde::de::IgnoredAny>()?;
+                         }
+diff --git a/crates/sheprd-gpui/src/config/tests/sidebar_style.rs b/crates/sheprd-gpui/src/config/tests/sidebar_style.rs
+index 356c1ac04..bacd5141e 100644
+--- a/crates/sheprd-gpui/src/config/tests/sidebar_style.rs
++++ b/crates/sheprd-gpui/src/config/tests/sidebar_style.rs
+@@ -105,6 +105,19 @@ fn unknown_sidebar_keys_are_still_reported() -> anyhow::Result<()> {
+     Ok(())
+ }
+ 
++#[test]
++fn workspace_groups_keep_configured_roots_and_drop_blanks() -> anyhow::Result<()> {
++    let config = Config::parse(
++        "[sidebar]\nworkspace_groups = [\"~/Projects/Chrome/\", \"  \", \"/work/Web\"]",
++    )?;
++    assert_eq!(
++        config.sidebar_style.workspace_groups,
++        ["~/Projects/Chrome", "/work/Web"]
++    );
++    assert!(Config::default().sidebar_style.workspace_groups.is_empty());
++    Ok(())
++}
++
+ #[test]
+ fn saving_a_layout_keeps_sidebar_style_keys() -> anyhow::Result<()> {
+     let directory = TempDirectory::new()?;
+diff --git a/crates/sheprd-gpui/src/menu/git.rs b/crates/sheprd-gpui/src/menu/git.rs
+index 77ad927a7..407d077ef 100644
+--- a/crates/sheprd-gpui/src/menu/git.rs
++++ b/crates/sheprd-gpui/src/menu/git.rs
+@@ -78,10 +78,10 @@ impl SheprdWindow {
+     /// window's poll task, never from a render or input path.
+     pub(crate) fn update_git(&mut self) -> bool {
+         let now = std::time::Instant::now();
+-        let mut changed = self.git.track(self.git_input(), self.active, now);
+         self.git.set_counted(
+             self.config.sidebar_style.change_counts == crate::config::ChangeCounts::Local,
+         );
++        let mut changed = self.git.track(self.git_input(), self.active, now);
+         self.git.set_read_ahead(self.main_signed_in());
+         self.git
+             .track_listed(self.listed_git_inputs(), self.active, now);
+@@ -110,11 +110,8 @@ impl SheprdWindow {
+             .iter()
+             .flat_map(|snapshot| snapshot.workspaces.iter())
+             .filter_map(|workspace| {
+-                crate::pull_request::repository_input(
+-                    workspace.worktree.as_ref(),
+-                    workspace.branch.as_deref(),
+-                )
+-                .ok()
++                crate::pull_request::workspace_input(workspace, &crate::pull_request::Origin::Local)
++                    .ok()
+             })
+             .chain(kept)
+             .collect()
+diff --git a/crates/sheprd-gpui/src/menu/git/tests.rs b/crates/sheprd-gpui/src/menu/git/tests.rs
+index 6e33fe533..ec472ce81 100644
+--- a/crates/sheprd-gpui/src/menu/git/tests.rs
++++ b/crates/sheprd-gpui/src/menu/git/tests.rs
+@@ -88,6 +88,26 @@ fn only_a_local_daemon_checkout_is_tracked(cx: &mut TestAppContext) {
+     });
+ }
+ 
++#[gpui::test]
++fn listed_git_work_includes_spaces_opened_in_repositories(cx: &mut TestAppContext) {
++    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
++    cx.update(|_, cx| {
++        view.update(cx, |view, _| {
++            view.live.status = crate::state::ConnectionStatus::Connected;
++            view.live.local_daemon_peer = true;
++            let mut snapshot = crate::sidebar::layout_tests::snapshot(1);
++            snapshot.workspaces[0].worktree = None;
++            snapshot.workspaces[0].branch = Some("main".into());
++            snapshot.workspaces[0].new_workspace_cwd = "/tmp/plain-project".into();
++            view.live.snapshot = Some(Arc::new(snapshot));
++            let inputs = view.listed_git_inputs();
++            assert!(inputs.iter().any(|input| {
++                input.checkout.as_deref() == Some("/tmp/plain-project") && input.branch == "main"
++            }));
++        });
++    });
++}
++
+ #[gpui::test]
+ fn a_cached_pull_request_is_named_and_only_an_open_one_can_be_opened(cx: &mut TestAppContext) {
+     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+diff --git a/crates/sheprd-gpui/src/palette/project_open.rs b/crates/sheprd-gpui/src/palette/project_open.rs
+index bc7f0d2f8..3b4cf740d 100644
+--- a/crates/sheprd-gpui/src/palette/project_open.rs
++++ b/crates/sheprd-gpui/src/palette/project_open.rs
+@@ -19,6 +19,20 @@ impl SheprdWindow {
+         path: PathBuf,
+         window: &mut Window,
+         cx: &mut Context<Self>,
++    ) -> Result<()> {
++        let label = path.file_name().map_or_else(
++            || path.display().to_string(),
++            |name| name.to_string_lossy().into_owned(),
++        );
++        self.open_named_project_at(path, label, window, cx)
++    }
++
++    pub(crate) fn open_named_project_at(
++        &mut self,
++        path: PathBuf,
++        label: String,
++        window: &mut Window,
++        cx: &mut Context<Self>,
+     ) -> Result<()> {
+         self.open_palette(super::Filter::Projects, window, cx);
+         let target = self
+@@ -35,10 +49,6 @@ impl SheprdWindow {
+             self.dismiss_menu(window, cx);
+             return Err(error);
+         }
+-        let label = path.file_name().map_or_else(
+-            || path.display().to_string(),
+-            |name| name.to_string_lossy().into_owned(),
+-        );
+         self.activate_project(projects::Project { path, label }, window, cx);
+         Ok(())
+     }
+diff --git a/crates/sheprd-gpui/src/sidebar/front_watch.rs b/crates/sheprd-gpui/src/sidebar/front_watch.rs
+index d649b13a6..b7028f29e 100644
+--- a/crates/sheprd-gpui/src/sidebar/front_watch.rs
++++ b/crates/sheprd-gpui/src/sidebar/front_watch.rs
+@@ -104,7 +104,7 @@ impl SheprdWindow {
+         if self.front_watch.key.as_ref() == Some(&key) {
+             return;
+         }
+-        let successors = successors(&self.sidebar_workspaces(), endpoint, &workspace);
++        let successors = successors(&self.sidebar_workspaces(cx), endpoint, &workspace);
+         self.front_watch.key = Some(key);
+         self.front_watch.front = Some(Front {
+             endpoint,
+diff --git a/crates/sheprd-gpui/src/sidebar/front_watch/tests.rs b/crates/sheprd-gpui/src/sidebar/front_watch/tests.rs
+index 49d91cb24..4d9af2357 100644
+--- a/crates/sheprd-gpui/src/sidebar/front_watch/tests.rs
++++ b/crates/sheprd-gpui/src/sidebar/front_watch/tests.rs
+@@ -26,7 +26,7 @@ fn removing_the_workspace_in_front_brings_the_row_above_forward(cx: &mut gpui::T
+     cx.update(|_, cx| {
+         view.update(cx, |view, cx| {
+             let mut snapshot = (**view.live.snapshot.as_ref().unwrap()).clone();
+-            let rows = view.sidebar_workspaces();
++            let rows = view.sidebar_workspaces(cx);
+             // The last row, so the daemon's own pick would differ.
+             let (_, last) = rows.iter().rfind(|(host, _)| *host == 0).unwrap().clone();
+             let above = successors(&rows, 0, &last)[0].clone();
+@@ -77,7 +77,7 @@ fn rows_removed_together_land_on_the_nearest_survivor_above(cx: &mut gpui::TestA
+     cx.update(|_, cx| {
+         view.update(cx, |view, cx| {
+             let mut snapshot = (**view.live.snapshot.as_ref().unwrap()).clone();
+-            let rows = view.sidebar_workspaces();
++            let rows = view.sidebar_workspaces(cx);
+             let (_, last) = rows.iter().rfind(|(host, _)| *host == 0).unwrap().clone();
+             let above = successors(&rows, 0, &last);
+             snapshot.focused_workspace_id = Some(last.clone());
+diff --git a/crates/sheprd-gpui/src/sidebar/hosted.rs b/crates/sheprd-gpui/src/sidebar/hosted.rs
+index 6506a12be..877e7c0ea 100644
+--- a/crates/sheprd-gpui/src/sidebar/hosted.rs
++++ b/crates/sheprd-gpui/src/sidebar/hosted.rs
+@@ -5,6 +5,10 @@
+ 
+ mod actions;
+ mod devices;
++#[cfg(feature = "moonframe")]
++mod group_actions;
++#[cfg(feature = "moonframe")]
++pub(crate) mod project_groups;
+ 
+ pub use actions::{Action, Drag, Menu};
+ 
+@@ -393,6 +397,11 @@ impl SheprdWindow {
+                     AgentSort::Grouped => "grouped",
+                     AgentSort::Priority => "priority",
+                 },
++                "caffeine": match crate::caffeine::cup(cx) {
++                    crate::caffeine::Cup::Off => "off",
++                    crate::caffeine::Cup::Pending => "pending",
++                    crate::caffeine::Cup::On(_) => "on",
++                },
+                 "chat_turns": self.hosted_chat_turns(),
+                 // Merged worktrees the spaces heading's broom removes.
+                 "merged": self.merged_worktrees().len(),
+diff --git a/crates/sheprd-gpui/src/sidebar/hosted/actions.rs b/crates/sheprd-gpui/src/sidebar/hosted/actions.rs
+index e2fb2ba80..f3371a370 100644
+--- a/crates/sheprd-gpui/src/sidebar/hosted/actions.rs
++++ b/crates/sheprd-gpui/src/sidebar/hosted/actions.rs
+@@ -10,6 +10,21 @@ use gpui::{Context, Window};
+ /// endpoint id; none means the selected one.
+ #[derive(Clone, Debug, PartialEq)]
+ pub enum Action {
++    #[cfg(feature = "moonframe")]
++    CheckForUpdates,
++    #[cfg(feature = "moonframe")]
++    CreateProjectGroup(String),
++    #[cfg(feature = "moonframe")]
++    RemoveProjectGroup(uuid::Uuid),
++    #[cfg(feature = "moonframe")]
++    ToggleProjectGroup(uuid::Uuid),
++    #[cfg(feature = "moonframe")]
++    OpenProjectGroup(uuid::Uuid),
++    #[cfg(feature = "moonframe")]
++    AssignProjectGroup {
++        workspace: String,
++        group: Option<uuid::Uuid>,
++    },
+     /// Scrolls the chat in `pane` to the prompt `entry`, a tick of its turns.
+     ChatTurn { pane: String, entry: u64 },
+     /// Runs a command by its name in the catalog, as a shortcut does.
+@@ -35,8 +50,8 @@ pub enum Action {
+         endpoint: Option<String>,
+         workspace: String,
+     },
+-    /// Folds every repository's linked worktrees on every listed device, or
+-    /// unfolds them all.
++    /// Folds every repository's linked worktrees and the sidebar's project
++    /// groups, or unfolds them all.
+     FoldAll(bool),
+     /// Focuses the pane with this id.
+     FocusPane {
+@@ -69,6 +84,8 @@ pub enum Action {
+     SidebarWidth { phase: Drag, dx: f32 },
+     /// Switches the agents list between grouped and by priority.
+     ToggleAgentSort,
++    /// Toggles the app's keep-awake hold, as the classic status cup does.
++    ToggleCaffeine,
+     /// Opens the usage panel of the provider with this id, as a click on
+     /// its status bar segment does.
+     Usage(String),
+@@ -136,6 +153,8 @@ impl SheprdWindow {
+     ) {
+         let pointer = window.mouse_position();
+         match action {
++            #[cfg(feature = "moonframe")]
++            Action::CheckForUpdates => self.check_from_status(window, cx),
+             Action::ChatTurn { pane, entry } => self.go_to_chat_turn(&pane, entry, cx),
+             Action::Command(name) => {
+                 let found = sheprd_commands::COMMANDS
+@@ -146,6 +165,18 @@ impl SheprdWindow {
+                     self.command(command, window, cx);
+                 }
+             }
++            #[cfg(feature = "moonframe")]
++            Action::CreateProjectGroup(name) => self.create_project_group(&name, cx),
++            #[cfg(feature = "moonframe")]
++            Action::RemoveProjectGroup(id) => self.remove_project_group(id, cx),
++            #[cfg(feature = "moonframe")]
++            Action::ToggleProjectGroup(id) => self.toggle_project_group(id, cx),
++            #[cfg(feature = "moonframe")]
++            Action::OpenProjectGroup(id) => self.open_project_group(id, window, cx),
++            #[cfg(feature = "moonframe")]
++            Action::AssignProjectGroup { workspace, group } => {
++                self.assign_project_group(&workspace, group, cx);
++            }
+             Action::DeviceLine {
+                 ordinal,
+                 key,
+@@ -174,7 +205,7 @@ impl SheprdWindow {
+                 workspace,
+             } => {
+                 if let Some(endpoint) = self.hosted_endpoint(endpoint) {
+-                    self.navigate_endpoint(&endpoint, NavigationTarget::Workspace(&workspace), cx);
++                    self.activate_sidebar_workspace(&endpoint, &workspace, window, cx);
+                 }
+                 // As a click on the window's own row does: typing goes to the
+                 // terminals shown, not to the layout's row that was clicked.
+@@ -185,7 +216,13 @@ impl SheprdWindow {
+                 workspace,
+                 target,
+                 after,
+-            } => self.move_workspace_to(&workspace, &target, after, cx),
++            } => {
++                if !self.is_closed_project_row(crate::endpoint::LOCAL, &workspace, cx)
++                    && !self.is_closed_project_row(crate::endpoint::LOCAL, &target, cx)
++                {
++                    self.move_workspace_to(&workspace, &target, after, cx);
++                }
++            }
+             Action::OpenBuildPullRequest => {
+                 let pr = env!("HERDR_BUILD_PR");
+                 if !pr.is_empty() {
+@@ -212,6 +249,7 @@ impl SheprdWindow {
+                 self.save_chrome();
+                 cx.notify();
+             }
++            Action::ToggleCaffeine => Self::toggle_caffeine(cx),
+             Action::ToggleDevice(id) => self.toggle_device(&id, cx),
+             Action::Usage(id) => self.open_hosted_usage(&id, pointer.x, window, cx),
+             Action::UsageRefresh => self.refresh_hosted_usage(cx),
+@@ -276,6 +314,10 @@ impl SheprdWindow {
+                 let Some(endpoint) = self.hosted_endpoint(endpoint) else {
+                     return;
+                 };
++                if self.is_closed_project_row(&endpoint, &workspace, cx) {
++                    self.open_closed_project_menu(&endpoint, &workspace, anchor, window, cx);
++                    return;
++                }
+                 // The sheet opens over the row without selecting it; a row on
+                 // another device only switches the device first, as the sheet
+                 // acts on the selected one.
+@@ -363,6 +405,11 @@ impl SheprdWindow {
+                 collapsed.clear();
+             }
+         }
++        #[cfg(feature = "moonframe")]
++        if cx.try_global::<super::project_groups::Groups>().is_some() {
++            cx.global_mut::<super::project_groups::Groups>()
++                .fold_all(fold);
++        }
+         cx.notify();
+     }
+ }
+diff --git a/crates/sheprd-gpui/src/sidebar/layout.rs b/crates/sheprd-gpui/src/sidebar/layout.rs
+index 287b03625..f1870d197 100644
+--- a/crates/sheprd-gpui/src/sidebar/layout.rs
++++ b/crates/sheprd-gpui/src/sidebar/layout.rs
+@@ -229,6 +229,7 @@ impl SidebarMetrics {
+     pub(super) fn pr_counts(&self) -> bool {
+         self.pr_counts
+     }
++
+     pub(super) fn header_padding(&self) -> f32 {
+         self.header_padding
+     }
+diff --git a/crates/sheprd-gpui/src/sidebar/layout_tests.rs b/crates/sheprd-gpui/src/sidebar/layout_tests.rs
+index 0ee3125ab..ca7e0bfb2 100644
+--- a/crates/sheprd-gpui/src/sidebar/layout_tests.rs
++++ b/crates/sheprd-gpui/src/sidebar/layout_tests.rs
+@@ -622,6 +622,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
+         agent_guidance,
+         _agent_guidance: agent_guidance_changed,
+         _terminal_focus: terminal_focus,
++        about_official: Default::default(),
+         chrome_region: None,
+         hosted: false,
+         chat_drafts: Default::default(),
+diff --git a/crates/sheprd-gpui/src/sidebar/layout_tests/device_tag_groups.rs b/crates/sheprd-gpui/src/sidebar/layout_tests/device_tag_groups.rs
+index eddbdb042..29a568659 100644
+--- a/crates/sheprd-gpui/src/sidebar/layout_tests/device_tag_groups.rs
++++ b/crates/sheprd-gpui/src/sidebar/layout_tests/device_tag_groups.rs
+@@ -110,9 +110,9 @@ fn the_switch_narrows_the_list_and_keeps_the_device_on_screen(cx: &mut gpui::Tes
+ #[gpui::test]
+ fn stepping_through_workspaces_follows_the_sections(cx: &mut gpui::TestAppContext) {
+     let (view, cx) = grouped_window(cx, &[("ssh:c", &["personal"]), ("ssh:a", &["work"])]);
+-    let hosts = view.read_with(cx, |view, _| {
++    let hosts = view.read_with(cx, |view, cx| {
+         let mut hosts: Vec<usize> = view
+-            .sidebar_workspaces()
++            .sidebar_workspaces(cx)
+             .into_iter()
+             .map(|(host, _)| host)
+             .collect();
+@@ -146,8 +146,8 @@ fn a_section_folds_and_unfolds_from_its_heading(cx: &mut gpui::TestAppContext) {
+     assert!(cx.debug_bounds("host-label-ssh:a").is_none());
+     assert!(cx.debug_bounds("host-label-ssh:c").is_none());
+     assert!(cx.debug_bounds("host-label-ssh:b").is_some());
+-    let hosts = view.read_with(cx, |view, _| {
+-        view.sidebar_workspaces()
++    let hosts = view.read_with(cx, |view, cx| {
++        view.sidebar_workspaces(cx)
+             .iter()
+             .map(|(host, _)| view.endpoints[*host].id.clone())
+             .collect::<Vec<_>>()
+diff --git a/crates/sheprd-gpui/src/sidebar/layout_tests/local_counts_chip.rs b/crates/sheprd-gpui/src/sidebar/layout_tests/local_counts_chip.rs
+index b1cba24ef..416dd3910 100644
+--- a/crates/sheprd-gpui/src/sidebar/layout_tests/local_counts_chip.rs
++++ b/crates/sheprd-gpui/src/sidebar/layout_tests/local_counts_chip.rs
+@@ -1,6 +1,6 @@
+ use super::*;
+ use crate::{
+-    config::{ChangeCounts, LayoutMode},
++    config::{ChangeCounts, Density, LayoutMode, Style},
+     git::{Counted, Status},
+ };
+ 
+@@ -124,4 +124,26 @@ fn local_counts_sit_in_the_dirty_chip_under_the_number(cx: &mut gpui::TestAppCon
+     assert!(row.left() <= chip.left() && chip.right() <= row.right());
+     assert!(chip.left() < counts.left() && counts.right() <= chip.right());
+     assert!(cx.debug_bounds("name-sidebar-child").unwrap().right() <= chip.left());
++
++    // Compact keeps one line: a local count shares the name's line instead of
++    // disappearing with the hidden detail line.
++    cx.update(|_, cx| {
++        view.update(cx, |view, cx| {
++            view.config.sidebar_layout = Default::default();
++            view.config.layout.mode = LayoutMode::new(Density::Compact, Style::Rounded);
++            cx.notify();
++        })
++    });
++    cx.update(|window, cx| {
++        window.refresh();
++        full_draw(window, cx).clear(cx);
++    });
++    let row = cx.debug_bounds("row-sidebar-child").unwrap();
++    let name = cx.debug_bounds("name-sidebar-child").unwrap();
++    let chip = cx.debug_bounds("dirty-sidebar-child").unwrap();
++    let counts = cx.debug_bounds("counts-sidebar-child").unwrap();
++    assert!(chip.top() <= name.bottom() && name.top() <= chip.bottom());
++    assert!(row.left() <= chip.left() && chip.right() <= row.right());
++    assert!(chip.left() < counts.left() && counts.right() <= chip.right());
++    assert!(cx.debug_bounds("detail-sidebar-child").is_none());
+ }
+diff --git a/crates/sheprd-gpui/src/sidebar/layout_tests/mod_places.rs b/crates/sheprd-gpui/src/sidebar/layout_tests/mod_places.rs
+index d278e609e..838875fff 100644
+--- a/crates/sheprd-gpui/src/sidebar/layout_tests/mod_places.rs
++++ b/crates/sheprd-gpui/src/sidebar/layout_tests/mod_places.rs
+@@ -110,6 +110,26 @@ fn toggle_mod_panel_hides_and_shows_it(cx: &mut gpui::TestAppContext) {
+     assert!(view.read_with(cx, |view, _| !view.mods.panel_hidden()));
+ }
+ 
++/// The built-in Changed section can keep the right panel open without any
++/// third-party mods installed.
++#[gpui::test]
++fn changed_files_panel_stays_beside_terminals_without_mods(cx: &mut gpui::TestAppContext) {
++    let (_view, cx) = cx.add_window_view(|window, cx| {
++        let mut view = fixture_window(window, cx);
++        view.config.show_changes_panel = true;
++        view.update_mod_panel();
++        view
++    });
++    cx.update(|window, cx| full_draw(window, cx).clear(cx));
++    let panel = cx.debug_bounds("mod-panel").unwrap();
++    let changed = cx.debug_bounds("changes-panel").unwrap();
++    assert!(
++        panel.left() <= changed.left() && panel.right() >= changed.right(),
++        "{changed:?} outside {panel:?}"
++    );
++    assert!(cx.debug_bounds("mod-panel-first").is_none());
++}
++
+ /// Many tall sidebar mods share one area of at most 40% of the sidebar, so
+ /// the workspace and agent lists keep the rest.
+ #[gpui::test]
+diff --git a/crates/sheprd-gpui/src/sidebar/layout_tests/search.rs b/crates/sheprd-gpui/src/sidebar/layout_tests/search.rs
+index 23f5983c7..e2566ee1d 100644
+--- a/crates/sheprd-gpui/src/sidebar/layout_tests/search.rs
++++ b/crates/sheprd-gpui/src/sidebar/layout_tests/search.rs
+@@ -83,3 +83,38 @@ fn escape_clears_a_query_without_matches(cx: &mut gpui::TestAppContext) {
+     });
+     assert!(cx.debug_bounds("spaces-scroll").is_some());
+ }
++
++/// Search sees a project the sidebar keeps after its last tab closes, and
++/// Enter reopens its folder instead of navigating to an id no daemon knows.
++#[gpui::test]
++fn search_matches_a_retained_project_and_reopens_it(cx: &mut gpui::TestAppContext) {
++    let (view, cx) = cx.add_window_view(|window, cx| {
++        let view = connected(window, cx);
++        let mut project = crate::session_model::of_snapshot(&snapshot(1))
++            .workspaces
++            .remove(0);
++        project.id = "closed-project".into();
++        project.label = "PKshortcuts".into();
++        project.cwd = "/work/Chrome/PKshortcuts".into();
++        project.branch = Some("main".into());
++        crate::browser::Store::update(cx, |store| {
++            let scope = crate::browser::scope(&view.endpoints[0]);
++            store.remember_closed_project(&scope, &project);
++        });
++        view
++    });
++    cx.simulate_resize(size(px(800.), px(700.)));
++    cx.run_until_parked();
++    cx.update(|window, cx| full_draw(window, cx).clear(cx));
++    type_query(&view, "PKshortcuts", cx);
++    assert!(cx.debug_bounds("sidebar-search-hit-0").is_some());
++    cx.simulate_keystrokes("enter");
++    cx.run_until_parked();
++    cx.update(|window, cx| {
++        let view = view.read(cx);
++        assert!(view.pending_navigation.is_none());
++        // Opening the result clears the search, as for any other row.
++        assert!(view.sidebar_search.query().is_none());
++        full_draw(window, cx).clear(cx);
++    });
++}
+diff --git a/crates/sheprd-gpui/src/sidebar/layout_tests/text_width/panels.rs b/crates/sheprd-gpui/src/sidebar/layout_tests/text_width/panels.rs
+index f5ccf317a..f61395283 100644
+--- a/crates/sheprd-gpui/src/sidebar/layout_tests/text_width/panels.rs
++++ b/crates/sheprd-gpui/src/sidebar/layout_tests/text_width/panels.rs
+@@ -429,7 +429,8 @@ pub(super) fn check_app_update(
+         assert!(view.read(cx).menu.page == Some(crate::menu::Page::AppUpdate));
+         assert_eq!(view.read(cx).live.snapshot, *before_install);
+     });
+-    assert!(cx.debug_bounds("app-update-action").is_none());
++    let read_only = cfg!(feature = "moonframe") && crate::APP_VERSION == "dev";
++    assert_eq!(cx.debug_bounds("app-update-action").is_some(), read_only);
+     let releases = cx
+         .debug_bounds("app-update-releases")
+         .context("update releases bounds")?;
+diff --git a/crates/sheprd-gpui/src/sidebar/layout_tests/workspace_menu.rs b/crates/sheprd-gpui/src/sidebar/layout_tests/workspace_menu.rs
+index 75f9248b9..77238cd60 100644
+--- a/crates/sheprd-gpui/src/sidebar/layout_tests/workspace_menu.rs
++++ b/crates/sheprd-gpui/src/sidebar/layout_tests/workspace_menu.rs
+@@ -149,8 +149,14 @@ fn workspace_popover_header_and_right_click_retargeting(cx: &mut gpui::TestAppCo
+         assert!(bounds.left() >= panel.left() && bounds.right() <= panel.right());
+     }
+     // Once an action opens a dialog, outside right-clicks only dismiss it.
+-    // The first tile's, past the header's mute toggle.
+-    cx.simulate_keystrokes("down down enter");
++    // The first tile's, past the header's controls: mute, and reveal where
++    // the platform has it.
++    let downs = if cfg!(any(target_os = "macos", target_os = "linux")) {
++        3
++    } else {
++        2
++    };
++    cx.simulate_keystrokes(&format!("{}enter", "down ".repeat(downs)));
+     cx.update(|window, cx| full_draw(window, cx).clear(cx));
+     let row = cx.debug_bounds("row-herdr").unwrap();
+     let position = point(px(5.), row.center().y);
+diff --git a/crates/sheprd-gpui/src/sidebar/layout_tests/worktree_rows.rs b/crates/sheprd-gpui/src/sidebar/layout_tests/worktree_rows.rs
+index 7c46dcea4..402215e5c 100644
+--- a/crates/sheprd-gpui/src/sidebar/layout_tests/worktree_rows.rs
++++ b/crates/sheprd-gpui/src/sidebar/layout_tests/worktree_rows.rs
+@@ -220,3 +220,56 @@ fn the_workspace_menu_folds_and_unfolds_a_worktree_group(cx: &mut gpui::TestAppC
+         });
+     }
+ }
++
++/// A child row draws no detail line in the normal density. Its local counts
++/// take the same line as its name and mark, never an extra one that would
++/// spill into the next row.
++#[gpui::test]
++fn a_one_line_child_keeps_local_counts_on_its_line(cx: &mut gpui::TestAppContext) {
++    let (fixture, cx) = cx.add_window_view(|window, cx| {
++        let view = cx.new(|cx| fixture_window(window, cx));
++        cx.observe(&view, |_, _, cx| cx.notify()).detach();
++        SidebarFixture(view)
++    });
++    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
++    cx.simulate_resize(size(px(800.), px(600.)));
++    cx.update(|_, cx| {
++        view.update(cx, |view, cx| {
++            view.config.layout.mode = crate::config::LayoutMode::new(
++                crate::config::Density::Normal,
++                crate::config::Style::Flat,
++            );
++            cx.notify();
++        });
++    });
++    cx.run_until_parked();
++    cx.update(|_, cx| {
++        view.update(cx, |view, cx| {
++            view.config.sidebar_style.change_counts = crate::config::ChangeCounts::Local;
++            view.git.seed_counts(
++                crate::pull_request::Input {
++                    checkout: None,
++                    repo_key: Some(REPO_KEY.into()),
++                    branch: "worktree/sidebar-child".into(),
++                },
++                crate::git::Counted {
++                    lines: crate::git::Status {
++                        additions: 42,
++                        deletions: 7,
++                        untracked: 0,
++                    },
++                    dirty: true,
++                },
++                std::time::Instant::now(),
++            );
++            cx.notify();
++        });
++    });
++    cx.update(|window, cx| full_draw(window, cx).clear(cx));
++    let line = cx.debug_bounds("badge-line-sidebar-child").unwrap();
++    let counts = cx.debug_bounds("counts-sidebar-child").unwrap();
++    assert!(
++        counts.top() >= line.top() && counts.bottom() <= line.bottom(),
++        "counts {counts:?} must stay on the one line {line:?}"
++    );
++}
+diff --git a/crates/sheprd-gpui/src/sidebar/layouts/herdr.rs b/crates/sheprd-gpui/src/sidebar/layouts/herdr.rs
+index f19b3a805..47ee41772 100644
+--- a/crates/sheprd-gpui/src/sidebar/layouts/herdr.rs
++++ b/crates/sheprd-gpui/src/sidebar/layouts/herdr.rs
+@@ -17,9 +17,17 @@ pub(in super::super) struct Herdr;
+ impl RowLayout for Herdr {
+     fn workspace(&self, row: WorkspaceRow<'_>, state: RowState, cx: &RowContext<'_>) -> Div {
+         let density = cx.look.density;
+-        let badge_lines = row.badge.as_ref().map_or(0, |badge| badge.lines(&density));
++        let details = if row.tree == RowTree::None {
++            density.workspace_details()
++        } else {
++            density.child_details()
++        };
++        let badge_lines = row
++            .badge
++            .as_ref()
++            .map_or(0, |badge| badge.lines(&density, details));
+         let text_lines = if row.lines.is_empty() {
+-            if density.workspace_details() { 2 } else { 1 }
++            if details { 2 } else { 1 }
+         } else {
+             row.lines.len().max(badge_lines).max(1)
+         };
+diff --git a/crates/sheprd-gpui/src/sidebar/order.rs b/crates/sheprd-gpui/src/sidebar/order.rs
+index 273be6714..cdb990e95 100644
+--- a/crates/sheprd-gpui/src/sidebar/order.rs
++++ b/crates/sheprd-gpui/src/sidebar/order.rs
+@@ -8,7 +8,9 @@ use super::{
+     visible_workspace_entries,
+ };
+ use crate::{SheprdWindow, controls::Command, state::LiveState};
++use gpui::{App, Context, Window};
+ use sheprd_client::protocol::ClientShellSnapshot;
++use std::sync::Arc;
+ 
+ /// A listed row: its host, by endpoint index, and the workspace or agent
+ /// pane it shows.
+@@ -19,6 +21,87 @@ pub(crate) type Row<'a> = (usize, &'a str);
+ pub(crate) type WorkspaceRow = (usize, String);
+ 
+ impl SheprdWindow {
++    /// The sessions the Spaces list draws, with projects whose final Herdr 1
++    /// tab closed kept as selectable rows until their folder is opened again.
++    pub(crate) fn sidebar_sessions(
++        &self,
++        index: usize,
++        cx: &App,
++    ) -> crate::session_model::Sessions {
++        let mut sessions = self.sessions(index);
++        let Some(endpoint) = self.endpoints.get(index) else {
++            return sessions;
++        };
++        if endpoint.id != crate::endpoint::LOCAL || endpoint.connection.target.is_remote() {
++            return sessions;
++        }
++        let scope = crate::browser::scope(endpoint);
++        let projects: Vec<_> = cx
++            .try_global::<crate::browser::Store>()
++            .into_iter()
++            .flat_map(|store| store.closed_projects(&scope).cloned())
++            .collect();
++        if projects.is_empty() {
++            return sessions;
++        }
++        let mut local = sessions.herdr_1.as_deref().cloned().unwrap_or_default();
++        for project in projects {
++            if sessions.each().any(|session| {
++                session
++                    .workspaces
++                    .iter()
++                    .any(|workspace| workspace.cwd == project.cwd)
++            }) {
++                continue;
++            }
++            local.workspaces.push(project.workspace());
++        }
++        sessions.herdr_1 = Some(Arc::new(local));
++        sessions
++    }
++
++    /// Whether `id` names a retained project rather than a live daemon space.
++    pub(crate) fn is_closed_project_row(&self, endpoint: &str, id: &str, cx: &App) -> bool {
++        let Some(endpoint) = self.endpoints.iter().find(|host| host.id == endpoint) else {
++            return false;
++        };
++        let scope = crate::browser::scope(endpoint);
++        cx.try_global::<crate::browser::Store>()
++            .is_some_and(|store| store.closed_project(&scope, id).is_some())
++    }
++
++    /// Opens a retained project from its Spaces row, or focuses a live space.
++    pub(crate) fn activate_sidebar_workspace(
++        &mut self,
++        endpoint: &str,
++        id: &str,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) -> bool {
++        let project = self
++            .endpoints
++            .iter()
++            .find(|host| host.id == endpoint)
++            .and_then(|host| {
++                let scope = crate::browser::scope(host);
++                cx.try_global::<crate::browser::Store>()
++                    .and_then(|store| store.closed_project(&scope, id))
++                    .cloned()
++            });
++        if let Some(project) = project {
++            if !self.select_endpoint(endpoint, cx) {
++                return false;
++            }
++            if let Err(error) =
++                self.open_project_at(std::path::PathBuf::from(project.cwd), window, cx)
++            {
++                self.show_flash(crate::window::Flash::warning(error.to_string()), cx);
++            }
++            return true;
++        }
++        self.navigate_endpoint(endpoint, crate::NavigationTarget::Workspace(id), cx)
++    }
++
+     /// Each host the sidebar lists, with the live state it draws from.
+     pub(super) fn listed_lives(&self) -> impl Iterator<Item = (usize, &LiveState)> {
+         self.displayed_devices()
+@@ -42,7 +125,7 @@ impl SheprdWindow {
+ 
+     /// The workspace rows the sidebar shows: a folded group or host hides
+     /// its rows here too.
+-    pub(crate) fn sidebar_workspaces(&self) -> Vec<WorkspaceRow> {
++    pub(crate) fn sidebar_workspaces(&self, cx: &App) -> Vec<WorkspaceRow> {
+         let multi = self.endpoints.len() > 1;
+         self.listed_lives()
+             .map(|(index, _)| index)
+@@ -56,14 +139,18 @@ impl SheprdWindow {
+                 } else {
+                     &self.endpoints[index].collapsed_repos
+                 };
+-                let sessions = self.sessions(index);
++                let sessions = self.sidebar_sessions(index, cx);
+                 sessions
+                     .each()
+                     .flat_map(|session| {
+-                        visible_workspace_entries(&session.workspaces, collapsed)
+-                            .into_iter()
+-                            .map(|(row, _, _)| (index, session.workspaces[row].id.clone()))
+-                            .collect::<Vec<_>>()
++                        visible_workspace_entries(
++                            &session.workspaces,
++                            collapsed,
++                            &self.config.sidebar_style.workspace_groups,
++                        )
++                        .into_iter()
++                        .map(|(row, _, _)| (index, session.workspaces[row].id.clone()))
++                        .collect::<Vec<_>>()
+                     })
+                     .collect::<Vec<_>>()
+             })
+diff --git a/crates/sheprd-gpui/src/sidebar/rail.rs b/crates/sheprd-gpui/src/sidebar/rail.rs
+index 5d8b28dc9..9a59f9749 100644
+--- a/crates/sheprd-gpui/src/sidebar/rail.rs
++++ b/crates/sheprd-gpui/src/sidebar/rail.rs
+@@ -263,7 +263,7 @@ impl SheprdWindow {
+             if multi && endpoint.collapsed {
+                 continue;
+             }
+-            let sessions = self.sessions(endpoint_index);
++            let sessions = self.sidebar_sessions(endpoint_index, cx);
+             let collapsed_repos = if endpoint_index == 0 {
+                 &self.collapsed_repos
+             } else {
+@@ -281,16 +281,21 @@ impl SheprdWindow {
+                             crate::session_model::Sessions::front_of(keeper, session, kept_front)
+                         })
+                         .flatten();
+-                    visible_workspace_entries(&session.workspaces, collapsed_repos)
+-                        .into_iter()
+-                        .map(move |(index, indented, _)| {
+-                            let workspace = &session.workspaces[index];
+-                            (workspace, indented, front == Some(workspace.id.as_str()))
+-                        })
++                    visible_workspace_entries(
++                        &session.workspaces,
++                        collapsed_repos,
++                        &self.config.sidebar_style.workspace_groups,
++                    )
++                    .into_iter()
++                    .map(move |(index, indented, _)| {
++                        let workspace = &session.workspaces[index];
++                        (workspace, indented, front == Some(workspace.id.as_str()))
++                    })
+                 })
+                 .collect();
+             for (position, (workspace, indented, focused)) in rows.into_iter().enumerate() {
+                 let id = workspace.id.clone();
++                let closed_project = self.is_closed_project_row(&endpoint_id, &id, cx);
+                 let key = format!("rail-workspace-{endpoint_id}-{id}");
+                 let navigate_endpoint = endpoint_id.clone();
+                 let context_endpoint = endpoint_id.clone();
+@@ -383,6 +388,16 @@ impl SheprdWindow {
+                         MouseButton::Right,
+                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                             cx.stop_propagation();
++                            if closed_project {
++                                this.open_closed_project_menu(
++                                    &context_endpoint,
++                                    &context_id,
++                                    event.position,
++                                    window,
++                                    cx,
++                                );
++                                return;
++                            }
+                             if this.navigate_endpoint(
+                                 &context_endpoint,
+                                 NavigationTarget::Workspace(&context_id),
+@@ -395,11 +410,7 @@ impl SheprdWindow {
+                         }),
+                     )
+                     .on_click(cx.listener(move |this, _, window, cx| {
+-                        this.navigate_endpoint(
+-                            &navigate_endpoint,
+-                            NavigationTarget::Workspace(&id),
+-                            cx,
+-                        );
++                        this.activate_sidebar_workspace(&navigate_endpoint, &id, window, cx);
+                         window.focus(&this.focus, cx);
+                     })),
+                 );
+diff --git a/crates/sheprd-gpui/src/sidebar/render.rs b/crates/sheprd-gpui/src/sidebar/render.rs
+index f2cd58a6f..2244fb411 100644
+--- a/crates/sheprd-gpui/src/sidebar/render.rs
++++ b/crates/sheprd-gpui/src/sidebar/render.rs
+@@ -3,19 +3,22 @@
+ //! caches only.
+ 
+ use super::{
+-    DEVICE_FOOTER_HEIGHT, HOST_ARROW_WIDTH, STATUS_WIDTH, SidebarDrag,
++    HOST_ARROW_WIDTH, STATUS_WIDTH,
+     agents::Indicators,
+     agents::groups::agents_group,
+     agents_sort,
+     cell::{Cell, Fold, RowContext, RowData, WorkspaceRow, layout_for},
+     label_text, layout, line_height,
+-    reorder::{self, Plan},
++    reorder::Plan,
+     repository,
+     row::{RowIcon, RowLift, RowTree},
+     scaled, sidebar_width, sticky,
+     tokens::{self, SpaceContext},
+     visible_workspace_entries, wash,
+-    workspaces::{displayed_workspace_status, workspace_badge, workspace_label, workspace_note},
++    workspaces::{
++        FolderStatuses, displayed_workspace_status, workspace_badge, workspace_label,
++        workspace_note,
++    },
+ };
+ use crate::direction::Logical;
+ use crate::i18n::fl;
+@@ -27,6 +30,7 @@ use gpui::{prelude::*, *};
+ 
+ mod agent_rows;
+ mod device_tree;
++mod drag_handle;
+ mod edges;
+ mod fold_hosts;
+ mod header;
+@@ -52,7 +56,6 @@ impl SheprdWindow {
+         let menu_target = self.workspace_menu_target();
+         let layout = look.density;
+         let content_x = look.content_x();
+-        let view = cx.entity().downgrade();
+         let font = &self.config.sidebar;
+         let spaces_custom = self.config.usage.inline
+             && self.config.sidebar_layout.spaces != crate::config::SpaceLayout::default();
+@@ -216,7 +219,7 @@ impl SheprdWindow {
+             };
+             let live = if selected { &self.live } else { &endpoint.live };
+             // Herdr 1's workspaces, then those the app keeps for Herdr 2.
+-            let sessions = self.sessions(endpoint_index);
++            let sessions = self.sidebar_sessions(endpoint_index, cx);
+             if sessions.is_empty() {
+                 continue;
+             }
+@@ -238,7 +241,18 @@ impl SheprdWindow {
+                     .then(|| crate::session_model::Sessions::front_of(keeper, session, kept_front))
+                     .flatten();
+                 let workspaces = &session.workspaces;
+-                let entries = visible_workspace_entries(workspaces, collapsed_repos);
++                let entries = visible_workspace_entries(
++                    workspaces,
++                    collapsed_repos,
++                    &self.config.sidebar_style.workspace_groups,
++                );
++                // One walk per session, not per row: a folded hub's status is
++                // the same for the whole frame.
++                let folder_statuses = FolderStatuses::of(
++                    workspaces,
++                    collapsed_repos,
++                    &self.config.sidebar_style.workspace_groups,
++                );
+                 let drag = self.workspace_drag.as_ref().filter(|drag| {
+                     selected && drag.keeper == keeper && drag.previewing(workspaces)
+                 });
+@@ -309,6 +323,7 @@ impl SheprdWindow {
+                     }
+                     space_rows += 1;
+                     let id = workspace.id.clone();
++                    let closed_project = self.is_closed_project_row(&endpoint_id, &id, cx);
+                     let press_id = id.clone();
+                     let context_id = id.clone();
+                     let hover_id = id.clone();
+@@ -333,7 +348,12 @@ impl SheprdWindow {
+                     let folds = fold.as_ref().map(|fold| fold.collapsed).zip(fold_toggle);
+                     let label = workspace_label(workspace, indented);
+                     let shown_status = if self.config.usage.inline {
+-                        displayed_workspace_status(workspaces, workspace, collapsed_repos)
++                        displayed_workspace_status(
++                            workspaces,
++                            workspace,
++                            collapsed_repos,
++                            &folder_statuses,
++                        )
+                     } else {
+                         workspace.status
+                     };
+@@ -502,6 +522,16 @@ impl SheprdWindow {
+                         MouseButton::Right,
+                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                             cx.stop_propagation();
++                            if closed_project {
++                                this.open_closed_project_menu(
++                                    &context_endpoint,
++                                    &context_id,
++                                    event.position,
++                                    window,
++                                    cx,
++                                );
++                                return;
++                            }
+                             if this.navigate_endpoint(
+                                 &context_endpoint,
+                                 NavigationTarget::Workspace(&context_id),
+@@ -538,17 +568,14 @@ impl SheprdWindow {
+                         row.debug_selector(|| format!("workspace-{endpoint_id}-{id}"))
+                     })
+                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+-                        let selected = this.navigate_endpoint(
+-                            &navigate_endpoint,
+-                            NavigationTarget::Workspace(&id),
+-                            cx,
+-                        );
++                        let selected =
++                            this.activate_sidebar_workspace(&navigate_endpoint, &id, window, cx);
+                         window.focus(&this.focus, cx);
+                         // The first click of a double-click has already selected
+                         // the row, so the second only opens the rename dialog its
+                         // menu's Rename opens, which takes focus. The fold chevron
+                         // stops its clicks, so folding fast never renames.
+-                        if selected && event.click_count() == 2 {
++                        if selected && !closed_project && event.click_count() == 2 {
+                             this.open_workspace_dialog_for(
+                                 &id,
+                                 crate::menu::WorkspaceAction::Rename,
+@@ -562,14 +589,17 @@ impl SheprdWindow {
+                     // another endpoint's menu would have to select it first, and
+                     // resting the pointer must not switch which daemon is shown.
+                     // The feature is opt-in, so rows stay unarmed without it.
+-                    .when(selected && self.config.features.sidebar_hover_menu, |row| {
+-                        row.on_hover(cx.listener(move |this, hovered: &bool, window, _| {
+-                            this.hover_workspace(&hover_id, *hovered, window);
+-                        }))
+-                    })
++                    .when(
++                        selected && !closed_project && self.config.features.sidebar_hover_menu,
++                        |row| {
++                            row.on_hover(cx.listener(move |this, hovered: &bool, window, _| {
++                                this.hover_workspace(&hover_id, *hovered, window);
++                            }))
++                        },
++                    )
+                     // Holding a press lifts the row for reordering. Another
+                     // endpoint's rows would have to select it first.
+-                    .when(selected, |row| {
++                    .when(selected && !closed_project, |row| {
+                         row.on_mouse_down(
+                             MouseButton::Left,
+                             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+@@ -884,98 +914,12 @@ impl SheprdWindow {
+                 }
+             })
+             .child(self.sidebar_width_edge(width, cx))
+-            .child(
+-                canvas(
+-                    |_, _, _| (),
+-                    move |bounds, _, window, _| {
+-                        // Capture globally so dragging continues outside the narrow divider,
+-                        // and terminal handlers never receive the resize gesture's release.
+-                        let moving = view.clone();
+-                        let device_drop = device_plan.map(|plan| plan.drop);
+-                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+-                            if phase == DispatchPhase::Capture {
+-                                let _ = moving.update(cx, |this, cx| {
+-                                    let scroll = this.sidebar_scroll[0].clone();
+-                                    if this.move_workspace_drag(
+-                                        event.position,
+-                                        event.pressed_button == Some(MouseButton::Left),
+-                                        |lift| {
+-                                            reorder::resolve(
+-                                                &drop_rows,
+-                                                &drop_requests,
+-                                                drop_dragged,
+-                                                &scroll,
+-                                                lift,
+-                                            )
+-                                        },
+-                                        cx,
+-                                    ) || this.move_device_drag(
+-                                        event.position,
+-                                        event.pressed_button == Some(MouseButton::Left),
+-                                        device_drop.as_ref(),
+-                                        cx,
+-                                    ) {
+-                                        cx.stop_propagation();
+-                                    } else if let Some(drag) = this.sidebar_drag {
+-                                        match drag {
+-                                            SidebarDrag::Width { start, width } => {
+-                                                this.sidebar_width = Some(sidebar_width(
+-                                                    // The edge is on the sidebar's end.
+-                                                    Some(
+-                                                        width
+-                                                            + crate::direction::toward_end(
+-                                                                f32::from(event.position.x) - start,
+-                                                            ),
+-                                                    ),
+-                                                    f32::from(window.viewport_size().width),
+-                                                ));
+-                                            }
+-                                            SidebarDrag::Split => {
+-                                                let footer = if this.device_footer_shown() {
+-                                                    DEVICE_FOOTER_HEIGHT
+-                                                } else {
+-                                                    0.
+-                                                };
+-                                                let height =
+-                                                    (f32::from(bounds.size.height) - 6. - footer)
+-                                                        .max(1.);
+-                                                this.sidebar_split = Some(
+-                                                    ((f32::from(
+-                                                        event.position.y - bounds.origin.y,
+-                                                    ) - 3.)
+-                                                        / height)
+-                                                        .clamp(0.1, 0.9),
+-                                                );
+-                                            }
+-                                        }
+-                                        cx.stop_propagation();
+-                                        cx.notify();
+-                                    }
+-                                });
+-                            }
+-                        });
+-                        let released = view.clone();
+-                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+-                            if phase == DispatchPhase::Capture && event.button == MouseButton::Left
+-                            {
+-                                let _ = released.update(cx, |this, cx| {
+-                                    // A lifted row's release is its drop, not a click.
+-                                    if this.release_workspace_drag(cx)
+-                                        || this.release_device_drag(cx)
+-                                    {
+-                                        cx.stop_propagation();
+-                                    } else if this.sidebar_drag.take().is_some() {
+-                                        this.save_chrome();
+-                                        cx.stop_propagation();
+-                                        cx.notify();
+-                                    }
+-                                });
+-                            }
+-                        });
+-                    },
+-                )
+-                .absolute()
+-                .size_full(),
+-            )
++            .child(drag_handle::drag_handle(
++                cx.entity().downgrade(),
++                drop_rows,
++                drop_requests,
++                drop_dragged,
++                device_plan.map(|plan| plan.drop),
++            ))
+     }
+ }
+diff --git a/crates/sheprd-gpui/src/sidebar/render/drag_handle.rs b/crates/sheprd-gpui/src/sidebar/render/drag_handle.rs
+new file mode 100644
+index 000000000..38ab222c2
+--- /dev/null
++++ b/crates/sheprd-gpui/src/sidebar/render/drag_handle.rs
+@@ -0,0 +1,103 @@
++//! The sidebar's drag handle: the invisible layer that carries a lifted row's
++//! drop and resizes the panel, from press to release.
++
++use super::super::{DEVICE_FOOTER_HEIGHT, SidebarDrag, reorder, sidebar_width};
++use crate::SheprdWindow;
++use crate::sidebar::device_drag::DeviceDrop;
++use gpui::{prelude::*, *};
++
++/// The layer over the whole sidebar that follows a pointer drag: a lifted
++/// workspace or device drop first, then the width or split resize.
++pub(super) fn drag_handle(
++    view: WeakEntity<SheprdWindow>,
++    drop_rows: Vec<(usize, usize, Pixels)>,
++    drop_requests: Vec<Option<reorder::MoveBlock>>,
++    drop_dragged: usize,
++    device_drop: Option<DeviceDrop>,
++) -> AnyElement {
++    canvas(
++        |_, _, _| (),
++        move |bounds, _, window, _| {
++            // Capture globally so dragging continues outside the narrow divider,
++            // and terminal handlers never receive the resize gesture's release.
++            let moving = view.clone();
++            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
++                if phase == DispatchPhase::Capture {
++                    let _ = moving.update(cx, |this, cx| {
++                        let scroll = this.sidebar_scroll[0].clone();
++                        if this.move_workspace_drag(
++                            event.position,
++                            event.pressed_button == Some(MouseButton::Left),
++                            |lift| {
++                                reorder::resolve(
++                                    &drop_rows,
++                                    &drop_requests,
++                                    drop_dragged,
++                                    &scroll,
++                                    lift,
++                                )
++                            },
++                            cx,
++                        ) || this.move_device_drag(
++                            event.position,
++                            event.pressed_button == Some(MouseButton::Left),
++                            device_drop.as_ref(),
++                            cx,
++                        ) {
++                            cx.stop_propagation();
++                        } else if let Some(drag) = this.sidebar_drag {
++                            match drag {
++                                SidebarDrag::Width { start, width } => {
++                                    this.sidebar_width = Some(sidebar_width(
++                                        // The edge is on the sidebar's end.
++                                        Some(
++                                            width
++                                                + crate::direction::toward_end(
++                                                    f32::from(event.position.x) - start,
++                                                ),
++                                        ),
++                                        f32::from(window.viewport_size().width),
++                                    ));
++                                }
++                                SidebarDrag::Split => {
++                                    let footer = if this.device_footer_shown() {
++                                        DEVICE_FOOTER_HEIGHT
++                                    } else {
++                                        0.
++                                    };
++                                    let height =
++                                        (f32::from(bounds.size.height) - 6. - footer).max(1.);
++                                    this.sidebar_split = Some(
++                                        ((f32::from(event.position.y - bounds.origin.y) - 3.)
++                                            / height)
++                                            .clamp(0.1, 0.9),
++                                    );
++                                }
++                            }
++                            cx.stop_propagation();
++                            cx.notify();
++                        }
++                    });
++                }
++            });
++            let released = view.clone();
++            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
++                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
++                    let _ = released.update(cx, |this, cx| {
++                        // A lifted row's release is its drop, not a click.
++                        if this.release_workspace_drag(cx) || this.release_device_drag(cx) {
++                            cx.stop_propagation();
++                        } else if this.sidebar_drag.take().is_some() {
++                            this.save_chrome();
++                            cx.stop_propagation();
++                            cx.notify();
++                        }
++                    });
++                }
++            });
++        },
++    )
++    .absolute()
++    .size_full()
++    .into_any_element()
++}
+diff --git a/crates/sheprd-gpui/src/sidebar/row.rs b/crates/sheprd-gpui/src/sidebar/row.rs
+index 2a3f5b38e..4de0c409b 100644
+--- a/crates/sheprd-gpui/src/sidebar/row.rs
++++ b/crates/sheprd-gpui/src/sidebar/row.rs
+@@ -472,8 +472,17 @@ pub(super) fn row(
+     let leading_icon = leading_status(lines);
+     let show_status = !configured || leading_icon.is_some() || removing;
+     let status_text = status_text.filter(|_| !configured);
++    // An agent with nothing to say below its name, such as one nested under
++    // the workspace that names its place, takes one line.
++    let show_detail = match kind {
++        RowKind::Agent(_) => !detail.is_empty(),
++        RowKind::Workspace if tree == RowTree::None => layout.workspace_details(),
++        RowKind::Workspace => layout.child_details(),
++    };
+     let text_lines = if configured {
+-        let badge_lines = badge.as_ref().map_or(0, |badge| badge.lines(&layout));
++        let badge_lines = badge
++            .as_ref()
++            .map_or(0, |badge| badge.lines(&layout, show_detail));
+         lines.len().max(badge_lines)
+     } else {
+         0
+@@ -484,13 +493,6 @@ pub(super) fn row(
+     // Content starts below the highlight's edge, which sits half the row
+     // spacing in from the row's own.
+     let content_top = vertical_padding + look.spacing() / 2.;
+-    // An agent with nothing to say below its name, such as one nested under
+-    // the workspace that names its place, takes one line.
+-    let show_detail = match kind {
+-        RowKind::Agent(_) => !detail.is_empty(),
+-        RowKind::Workspace if tree == RowTree::None => layout.workspace_details(),
+-        RowKind::Workspace => layout.child_details(),
+-    };
+     let (name_color, weight, detail_color) = row_text(kind, focused, theme);
+     let name_color = if teleported {
+         left_behind(name_color, theme)
+@@ -521,17 +523,26 @@ pub(super) fn row(
+     // Narrow sidebars and large fonts can leave less room than a badge needs.
+     // Clip its column within the row rather than painting over the terminal.
+     let badge_width = badge.as_ref().map_or(0., |badge| {
+-        badge.width(font, &layout).min((available - gap).max(0.))
++        badge
++            .width(font, &layout, show_detail)
++            .min((available - gap).max(0.))
+     });
+     // The label's first line yields only the badge's first line; the counts
+     // under it take their room from the second line. A fold chevron is a
+     // click target as tall as the row, so beside one the label still yields
+     // the whole column.
+-    let hanging = badge.as_ref().filter(|_| arrow.is_none());
++    let inline_counts = !show_detail
++        && badge
++            .as_ref()
++            .and_then(|badge| badge.shown_counts(&layout))
++            .is_some();
++    let hanging = badge.as_ref().filter(|_| arrow.is_none() && !inline_counts);
+     let badge_first = hanging.map_or(badge_width, |badge| {
+         badge.first_width(font, &layout).min(badge_width)
+     });
+-    let counts_reserve = hanging
++    let counts_reserve = (!inline_counts)
++        .then_some(hanging)
++        .flatten()
+         .map(|badge| badge.counts_width(font, &layout).min(badge_width))
+         .filter(|width| *width > 0.)
+         .map_or(0., |width| width + gap);
+@@ -772,7 +783,7 @@ pub(super) fn row(
+         // The collapse column comes first so the badge can hug the row's edge.
+         .when_some(arrow, |row, arrow| row.child(arrow))
+         .when_some(badge, |row, badge| {
+-            let element = badge.element(key, badge_width, font, theme, &layout);
++            let element = badge.element(key, badge_width, font, theme, &layout, show_detail);
+             if badge_first >= badge_width {
+                 return row.child(element);
+             }
+diff --git a/crates/sheprd-gpui/src/sidebar/row/badge.rs b/crates/sheprd-gpui/src/sidebar/row/badge.rs
+index 929ae3364..43f21ff7c 100644
+--- a/crates/sheprd-gpui/src/sidebar/row/badge.rs
++++ b/crates/sheprd-gpui/src/sidebar/row/badge.rs
+@@ -34,8 +34,10 @@ impl RowBadge {
+         self.pr.is_some() || self.counts.is_some() || self.dirty || self.teleported || self.noted
+     }
+ 
+-    pub(in crate::sidebar) fn lines(&self, layout: &SidebarMetrics) -> usize {
+-        1 + usize::from(self.counts.is_some() && layout.pr_counts())
++    /// How many lines the badge needs in a row that draws `details`, its
++    /// branch or agent line under the name.
++    pub(in crate::sidebar) fn lines(&self, layout: &SidebarMetrics, details: bool) -> usize {
++        1 + usize::from(self.shown_counts(layout).is_some() && details)
+     }
+ 
+     /// Nothing to draw is nothing to reserve, so a row with none keeps its
+@@ -62,9 +64,20 @@ impl RowBadge {
+ 
+     /// The whole column's width: its first line or the counts line under
+     /// it, whichever is wider.
+-    pub(in crate::sidebar) fn width(&self, font: &FontConfig, layout: &SidebarMetrics) -> f32 {
+-        self.first_width(font, layout)
+-            .max(self.counts_width(font, layout))
++    pub(in crate::sidebar) fn width(
++        &self,
++        font: &FontConfig,
++        layout: &SidebarMetrics,
++        details: bool,
++    ) -> f32 {
++        let first = self.first_width(font, layout);
++        let counts = self.counts_width(font, layout);
++        // A one-line row keeps the counts beside the marks, in the same line.
++        if !details && counts > 0. {
++            first + glyph_width(font) + counts
++        } else {
++            first.max(counts)
++        }
+     }
+ 
+     /// The counts line's width, or nothing when it is not drawn.
+@@ -74,7 +87,7 @@ impl RowBadge {
+         layout: &SidebarMetrics,
+     ) -> f32 {
+         let glyph = glyph_width(font);
+-        let counts = self.counts.as_ref().filter(|_| layout.pr_counts());
++        let counts = self.shown_counts(layout);
+         counts.map_or(0., |counts| match counts.local {
+             true => counts.chip_width(glyph, chip_icon(font)),
+             false => (glyph * counts.glyphs() as f32).ceil(),
+@@ -108,7 +121,19 @@ impl RowBadge {
+     /// Local counts take the dirty mark's place, in a chip of its hue under
+     /// the number, wherever the counts line shows.
+     fn chipped(&self, layout: &SidebarMetrics) -> bool {
+-        layout.pr_counts() && self.counts.as_ref().is_some_and(|counts| counts.local)
++        self.shown_counts(layout).is_some_and(|counts| counts.local)
++    }
++
++    /// Local counts always replace the dirty mark, even in a preset whose
++    /// regular change-count column is hidden. Pull-request counts remain a
++    /// detail column where the preset asks for one.
++    pub(in crate::sidebar) fn shown_counts<'a>(
++        &'a self,
++        layout: &SidebarMetrics,
++    ) -> Option<&'a Counts> {
++        self.counts
++            .as_ref()
++            .filter(|counts| counts.local || layout.pr_counts())
+     }
+ 
+     /// The badge column at a row's trailing edge, `width` wide: the marks and
+@@ -120,8 +145,11 @@ impl RowBadge {
+         font: &FontConfig,
+         theme: &Theme,
+         layout: &SidebarMetrics,
++        details: bool,
+     ) -> Div {
+         let chipped = self.chipped(layout);
++        let shown_counts = self.shown_counts(layout).is_some();
++        let inline_counts = !details && shown_counts;
+         let Self {
+             pr,
+             counts,
+@@ -183,42 +211,58 @@ impl RowBadge {
+                                 .text_color(rgb(badge.color))
+                                 .child(label_text(&badge.label)),
+                         )
++                    })
++                    .when_some(counts.as_ref().filter(|_| inline_counts), |line, badge| {
++                        line.child(counts_element(
++                            key,
++                            badge,
++                            glyph_width(font),
++                            chip_icon(font),
++                            theme,
++                        ))
+                     }),
+             )
+-            .when_some(counts.filter(|_| layout.pr_counts()), |column, badge| {
+-                if badge.local {
+-                    let colors = (theme.ink(theme.palette[2]), theme.ink(theme.palette[1]));
+-                    let chip = badge.chip(key, glyph_width(font), chip_icon(font), colors, theme);
+-                    return column.child(chip.h(px(line_height(font))));
+-                }
+-                column.child(
+-                    div()
+-                        .flex()
+-                        .flex_none()
+-                        .overflow_hidden()
+-                        .child(
+-                            div()
+-                                .flex_none()
+-                                .text_color(rgb(theme.ink(theme.palette[2])))
+-                                .child(label_text(&badge.additions)),
+-                        )
+-                        .child(
+-                            div()
+-                                .flex_none()
+-                                .text_color(rgb(theme.muted))
+-                                .child(label_text("/")),
+-                        )
+-                        .child(
+-                            div()
+-                                .flex_none()
+-                                .text_color(rgb(theme.ink(theme.palette[1])))
+-                                .child(label_text(&badge.deletions)),
+-                        ),
+-                )
+-            })
++            .when_some(
++                counts.filter(|_| shown_counts && !inline_counts),
++                |column, badge| {
++                    column.child(
++                        counts_element(key, &badge, glyph_width(font), chip_icon(font), theme)
++                            .h(px(line_height(font))),
++                    )
++                },
++            )
+     }
+ }
+ 
++fn counts_element(key: &str, badge: &Counts, glyph: f32, icon: f32, theme: &Theme) -> Div {
++    if badge.local {
++        let colors = (theme.ink(theme.palette[2]), theme.ink(theme.palette[1]));
++        return badge.chip(key, glyph, icon, colors, theme);
++    }
++    div()
++        .flex()
++        .flex_none()
++        .overflow_hidden()
++        .child(
++            div()
++                .flex_none()
++                .text_color(rgb(theme.ink(theme.palette[2])))
++                .child(label_text(&badge.additions)),
++        )
++        .child(
++            div()
++                .flex_none()
++                .text_color(rgb(theme.muted))
++                .child(label_text("/")),
++        )
++        .child(
++            div()
++                .flex_none()
++                .text_color(rgb(theme.ink(theme.palette[1])))
++                .child(label_text(&badge.deletions)),
++        )
++}
++
+ /// The characters of `text` that take room: Fluent's invisible isolation
+ /// marks around each value stay in the text but are not measured.
+ pub(in crate::sidebar) fn visible_chars(text: &str) -> usize {
+diff --git a/crates/sheprd-gpui/src/sidebar/search.rs b/crates/sheprd-gpui/src/sidebar/search.rs
+index e6ef46918..c8a6bbf0d 100644
+--- a/crates/sheprd-gpui/src/sidebar/search.rs
++++ b/crates/sheprd-gpui/src/sidebar/search.rs
+@@ -8,7 +8,7 @@ use super::{
+     workspaces::{workspace_entries, workspace_note},
+ };
+ use crate::{
+-    NavigationTarget, SheprdWindow,
++    SheprdWindow,
+     i18n::fl,
+     search_input::{Changed, SearchInput},
+ };
+@@ -272,7 +272,9 @@ impl SheprdWindow {
+             .displayed_devices()
+             .into_iter()
+             .filter(|(_, endpoint)| self.device_visible(&endpoint.id))
+-            .map(|(index, endpoint)| (endpoint, self.sessions(index)))
++            // The sessions the sidebar draws, retained projects included:
++            // a search must not drop what the list keeps.
++            .map(|(index, endpoint)| (endpoint, self.sidebar_sessions(index, cx)))
+             .collect();
+         let devices: Vec<_> = listed
+             .iter()
+@@ -305,7 +307,9 @@ impl SheprdWindow {
+                 endpoint,
+                 workspace,
+             } => {
+-                self.navigate_endpoint(endpoint, NavigationTarget::Workspace(workspace), cx);
++                // A retained project's id names no daemon workspace, so the
++                // sidebar's own activation reopens its folder instead.
++                self.activate_sidebar_workspace(endpoint, workspace, window, cx);
+             }
+         }
+         self.clear_heading_search(Heading::Spaces, window, cx);
+diff --git a/crates/sheprd-gpui/src/sidebar/tests/change_counts.rs b/crates/sheprd-gpui/src/sidebar/tests/change_counts.rs
+index a3eceece5..0787ef940 100644
+--- a/crates/sheprd-gpui/src/sidebar/tests/change_counts.rs
++++ b/crates/sheprd-gpui/src/sidebar/tests/change_counts.rs
+@@ -137,6 +137,124 @@ fn commits_without_a_pull_request_take_the_number_slot_once_a_lookup_finished()
+     assert_eq!(pr_slot(child, &cache, &Git::default()), None);
+ }
+ 
++#[test]
++fn the_tracked_folder_shows_counts_without_branch_metadata() {
++    let mut workspace = crate::session_model::of_snapshot(&layout_tests::snapshot(1))
++        .workspaces
++        .remove(0);
++    workspace.branch = None;
++    workspace.worktree = None;
++    workspace.cwd = "/projects/chrome-extension".into();
++    let git = Git::fixture(
++        crate::pull_request::Input {
++            checkout: Some(workspace.cwd.clone()),
++            repo_key: None,
++            branch: "main".into(),
++        },
++        Status {
++            additions: 30,
++            deletions: 51,
++            untracked: 2,
++        },
++    );
++    let marks = crate::teleport::Marks::detached();
++    let badge = workspace_badge(
++        &workspace,
++        None,
++        (Some(&git), ChangeCounts::Local),
++        (&marks, crate::endpoint::LOCAL),
++        (None, false),
++        &Theme::default(),
++    )
++    .unwrap();
++    let counts = badge.counts.unwrap();
++    assert_eq!(
++        (counts.additions.as_str(), counts.deletions.as_str()),
++        ("+30", "-51")
++    );
++    assert!(badge.dirty);
++}
++
++/// Each session has its own focused row. A row whose own folder or lookup
++/// key does not name the tracked checkout must not borrow its counts.
++#[test]
++fn a_project_without_metadata_never_borrows_another_checkouts_counts() {
++    let mut workspace = crate::session_model::of_snapshot(&layout_tests::snapshot(1))
++        .workspaces
++        .remove(0);
++    workspace.branch = None;
++    workspace.worktree = None;
++    workspace.cwd = "/projects/herdr-one".into();
++    let git = Git::fixture(
++        crate::pull_request::Input {
++            checkout: Some("/projects/herdr-two".into()),
++            repo_key: None,
++            branch: "main".into(),
++        },
++        Status {
++            additions: 42,
++            deletions: 7,
++            untracked: 0,
++        },
++    );
++    let marks = crate::teleport::Marks::detached();
++    let badge = workspace_badge(
++        &workspace,
++        None,
++        (Some(&git), ChangeCounts::Local),
++        (&marks, crate::endpoint::LOCAL),
++        (None, false),
++        &Theme::default(),
++    );
++    assert!(badge.is_none());
++}
++
++#[test]
++fn a_directory_opened_project_keeps_local_counts_when_another_project_is_focused() {
++    let mut workspace = crate::session_model::of_snapshot(&layout_tests::snapshot(1))
++        .workspaces
++        .remove(0);
++    workspace.branch = Some("main".into());
++    workspace.cwd = "/projects/chrome-extension".into();
++    workspace.worktree = None;
++    let input = crate::pull_request::Input {
++        checkout: Some(workspace.cwd.clone()),
++        repo_key: None,
++        branch: "main".into(),
++    };
++    let now = Instant::now();
++    let mut git = Git::default();
++    git.seed_counts(
++        input,
++        Counted {
++            lines: Status {
++                additions: 42,
++                deletions: 7,
++                untracked: 0,
++            },
++            dirty: true,
++        },
++        now,
++    );
++    let cache = crate::pull_request::Cache::default();
++
++    assert_eq!(
++        counts(&workspace, &cache, &git, ChangeCounts::Local),
++        Some(("+42".into(), "-7".into()))
++    );
++    let marks = crate::teleport::Marks::detached();
++    let badge = workspace_badge(
++        &workspace,
++        None,
++        (Some(&git), ChangeCounts::Local),
++        (&marks, crate::endpoint::LOCAL),
++        (None, false),
++        &Theme::default(),
++    )
++    .unwrap();
++    assert!(badge.dirty);
++}
++
+ #[test]
+ fn a_merged_pull_request_keeps_its_number_until_the_branch_moves_past_it() {
+     let snapshot = crate::session_model::of_snapshot(&layout_tests::snapshot(6));
+diff --git a/crates/sheprd-gpui/src/sidebar/tests/hierarchy.rs b/crates/sheprd-gpui/src/sidebar/tests/hierarchy.rs
+index b1115407e..c6e9e3271 100644
+--- a/crates/sheprd-gpui/src/sidebar/tests/hierarchy.rs
++++ b/crates/sheprd-gpui/src/sidebar/tests/hierarchy.rs
+@@ -67,7 +67,7 @@ fn every_plain_checkout_is_a_parent_and_only_linked_worktrees_form_groups() {
+     assert_eq!(workspace_entries(&workspaces), flat);
+     let none = std::collections::HashSet::new();
+     assert!(
+-        super::super::visible_workspace_entries(&workspaces, &none)
++        super::super::visible_workspace_entries(&workspaces, &none, &[])
+             .iter()
+             .all(|entry| entry.2.is_none())
+     );
+@@ -86,7 +86,7 @@ fn every_plain_checkout_is_a_parent_and_only_linked_worktrees_form_groups() {
+     );
+     // Each parent folds the group; folding hides only linked worktrees.
+     for collapsed in [none.clone(), ["/repo/.git".to_owned()].into()] {
+-        let entries = super::super::visible_workspace_entries(&workspaces, &collapsed);
++        let entries = super::super::visible_workspace_entries(&workspaces, &collapsed, &[]);
+         let groups: Vec<_> = entries
+             .iter()
+             .filter(|entry| entry.2.as_deref() == Some("/repo/.git"))
+@@ -141,7 +141,7 @@ fn collapse_uses_repository_identity_without_mutating_selection() {
+     workspaces[4].label = "renamed".into();
+     let before = workspaces.clone();
+     let collapsed = std::collections::HashSet::from([layout_tests::REPO_KEY.into()]);
+-    let entries = super::super::visible_workspace_entries(&workspaces, &collapsed);
++    let entries = super::super::visible_workspace_entries(&workspaces, &collapsed, &[]);
+     assert_eq!(
+         entries.iter().map(|entry| entry.0).collect::<Vec<_>>(),
+         vec![0, 1, 2, 3, 6]
+@@ -150,19 +150,19 @@ fn collapse_uses_repository_identity_without_mutating_selection() {
+     assert_eq!(workspaces, before);
+     workspaces[3].label = "renamed".into();
+     assert_eq!(
+-        super::super::visible_workspace_entries(&workspaces, &collapsed).len(),
++        super::super::visible_workspace_entries(&workspaces, &collapsed, &[]).len(),
+         5
+     );
+     workspaces.remove(5);
+     workspaces.remove(4);
+     assert!(
+-        super::super::visible_workspace_entries(&workspaces, &collapsed)
++        super::super::visible_workspace_entries(&workspaces, &collapsed, &[])
+             .iter()
+             .all(|entry| entry.2.is_none())
+     );
+     workspaces.remove(3);
+     assert_eq!(
+-        super::super::visible_workspace_entries(&workspaces, &collapsed).len(),
++        super::super::visible_workspace_entries(&workspaces, &collapsed, &[]).len(),
+         4
+     );
+ }
+@@ -173,6 +173,7 @@ fn child_labels_follow_upstream_custom_label_and_branch_rules() {
+         .workspaces
+         .remove(0);
+     workspace.branch = Some("worktree/fix-sidebar".into());
++    workspace.worktree = worktree("/repo/.git", true);
+     assert_eq!(workspace_label(&workspace, true), "fix-sidebar");
+     assert_eq!(workspace_label(&workspace, false), "herdr");
+     workspace.custom_label = true;
+@@ -180,4 +181,320 @@ fn child_labels_follow_upstream_custom_label_and_branch_rules() {
+     workspace.custom_label = false;
+     workspace.branch = None;
+     assert_eq!(workspace_label(&workspace, true), "herdr");
++    // A plain project nested under a folder hub keeps its own name, however
++    // its branch reads.
++    workspace.worktree = None;
++    workspace.branch = Some("worktree/fix-sidebar".into());
++    assert_eq!(workspace_label(&workspace, true), "herdr");
++}
++
++#[test]
++fn configured_folder_groups_nest_direct_project_workspaces_and_collapse_them() {
++    let mut workspaces = crate::session_model::of_snapshot(&layout_tests::snapshot(4)).workspaces;
++    for workspace in &mut workspaces {
++        workspace.worktree = None;
++    }
++    let root = "/work/Chrome";
++    workspaces[0].cwd = root.into();
++    workspaces[0].label = "Chrome".into();
++    workspaces[1].cwd = "/work/Chrome/PKshortcuts".into();
++    workspaces[1].label = "PKshortcuts".into();
++    workspaces[1].custom_label = true;
++    workspaces[2].cwd = "/work/Chrome/PKtraduction".into();
++    workspaces[2].label = "PKtraduction".into();
++    workspaces[2].custom_label = true;
++    workspaces[3].cwd = "/work/Other".into();
++    let roots = [root.to_owned()];
++    let open = super::super::visible_workspace_entries(&workspaces, &Default::default(), &roots);
++    assert_eq!(
++        open,
++        vec![
++            (0, false, Some("folder:/work/Chrome".into())),
++            (1, true, None),
++            (2, true, None),
++            (3, false, None),
++        ]
++    );
++    let collapsed = std::collections::HashSet::from(["folder:/work/Chrome".into()]);
++    assert_eq!(
++        super::super::visible_workspace_entries(&workspaces, &collapsed, &roots),
++        vec![
++            (0, false, Some("folder:/work/Chrome".into())),
++            (3, false, None)
++        ]
++    );
++    workspaces[0].status = AgentStatus::Idle;
++    workspaces[1].status = AgentStatus::Blocked;
++    workspaces[2].status = AgentStatus::Working;
++    let folders = super::super::workspaces::FolderStatuses::of(&workspaces, &collapsed, &roots);
++    assert_eq!(
++        super::super::workspaces::displayed_workspace_status(
++            &workspaces,
++            &workspaces[0],
++            &collapsed,
++            &folders,
++        ),
++        AgentStatus::Blocked
++    );
++    // Nothing folder-collapsed, so no hub status is computed at all.
++    let open =
++        super::super::workspaces::FolderStatuses::of(&workspaces, &Default::default(), &roots);
++    assert_eq!(
++        super::super::workspaces::displayed_workspace_status(
++            &workspaces,
++            &workspaces[0],
++            &Default::default(),
++            &open,
++        ),
++        AgentStatus::Idle
++    );
++}
++
++#[test]
++fn a_closed_project_stays_under_its_hub_and_can_be_folded() {
++    let mut workspaces = crate::session_model::of_snapshot(&layout_tests::snapshot(2)).workspaces;
++    let root = "/work/Chrome";
++    workspaces[0].cwd = root.into();
++    workspaces[0].label = "Chrome".into();
++    workspaces.truncate(1);
++    workspaces.push(sheprd_session::Workspace {
++        ahead_behind: None,
++        branch: Some("main".into()),
++        cwd: "/work/Chrome/PKshortcuts".into(),
++        custom_label: false,
++        id: "closed-project-1".into(),
++        keeper: sheprd_session::Keeper::Herdr1,
++        label: "PKshortcuts".into(),
++        status: AgentStatus::Idle,
++        tabs: Vec::new(),
++        tokens: Vec::new(),
++        worktree: None,
++    });
++    let roots = [root.to_owned()];
++    assert_eq!(
++        super::super::visible_workspace_entries(&workspaces, &Default::default(), &roots),
++        vec![
++            (0, false, Some("folder:/work/Chrome".into())),
++            (1, true, None),
++        ]
++    );
++    let collapsed = std::collections::HashSet::from(["folder:/work/Chrome".into()]);
++    assert_eq!(
++        super::super::visible_workspace_entries(&workspaces, &collapsed, &roots),
++        vec![(0, false, Some("folder:/work/Chrome".into()))]
++    );
++}
++
++#[test]
++fn folders_with_git_children_and_named_prefixes_become_groups_automatically() {
++    let mut workspaces = crate::session_model::of_snapshot(&layout_tests::snapshot(4)).workspaces;
++    for workspace in &mut workspaces {
++        workspace.worktree = None;
++    }
++    workspaces[0].cwd = "/work/Hub".into();
++    workspaces[1].cwd = "/work/Hub/repo-one".into();
++    workspaces[2].cwd = "/work/Hub/repo-two".into();
++    workspaces[3].cwd = "/work/Other".into();
++    workspaces[1].worktree = worktree("/work/Hub/repo-one/.git", false);
++    workspaces[2].worktree = worktree("/work/Hub/repo-two/.git", false);
++    assert_eq!(
++        super::super::visible_workspace_entries(&workspaces, &Default::default(), &[]),
++        vec![
++            (0, false, Some("folder:/work/Hub".into())),
++            (1, true, None),
++            (2, true, None),
++            (3, false, None),
++        ]
++    );
++
++    // A folder named Chrome also groups direct Hello_ children without Git.
++    workspaces[0].cwd = "/work/Chrome".into();
++    workspaces[1].cwd = "/work/Chrome/Chrome_one".into();
++    workspaces[2].cwd = "/work/Chrome/Chrome_two".into();
++    workspaces[1].worktree = None;
++    workspaces[2].worktree = None;
++    assert_eq!(
++        super::super::visible_workspace_entries(&workspaces, &Default::default(), &[])[0].2,
++        Some("folder:/work/Chrome".into())
++    );
++}
++
++/// A folder hub must not flatten a repository group it contains: the child
++/// keeps its fold, and its linked worktrees follow it under the hub, hidden
++/// when the hub or their repository is folded.
++#[test]
++fn a_hubs_repository_child_keeps_its_linked_worktrees_and_fold() {
++    let mut workspaces = crate::session_model::of_snapshot(&layout_tests::snapshot(5)).workspaces;
++    workspaces[0].cwd = "/hub".into();
++    workspaces[1].cwd = "/hub/repo-a".into();
++    workspaces[1].worktree = worktree("/hub/repo-a/.git", false);
++    workspaces[2].cwd = "/trees/feature".into();
++    workspaces[2].worktree = worktree("/hub/repo-a/.git", true);
++    workspaces[3].cwd = "/hub/repo-b".into();
++    workspaces[3].worktree = worktree("/hub/repo-b/.git", false);
++    workspaces[4].cwd = "/elsewhere".into();
++    workspaces[4].worktree = None;
++    let entries = super::super::visible_workspace_entries(&workspaces, &Default::default(), &[]);
++    assert_eq!(
++        entries,
++        vec![
++            (0, false, Some("folder:/hub".into())),
++            (1, true, Some("/hub/repo-a/.git".into())),
++            (2, true, None),
++            (3, true, None),
++            (4, false, None),
++        ]
++    );
++    // Folding repo-a hides its worktree alone; the hub keeps its children.
++    let collapsed = std::collections::HashSet::from(["/hub/repo-a/.git".into()]);
++    assert_eq!(
++        super::super::visible_workspace_entries(&workspaces, &collapsed, &[]),
++        vec![
++            (0, false, Some("folder:/hub".into())),
++            (1, true, Some("/hub/repo-a/.git".into())),
++            (3, true, None),
++            (4, false, None),
++        ]
++    );
++    // Folding the hub hides the repository and its worktrees with it.
++    let collapsed = std::collections::HashSet::from(["folder:/hub".into()]);
++    assert_eq!(
++        super::super::visible_workspace_entries(&workspaces, &collapsed, &[]),
++        vec![(0, false, Some("folder:/hub".into())), (4, false, None)]
++    );
++}
++
++/// Two plain projects under one folder keep their own names, whatever
++/// branch each is on: the branch-naming rule is for linked worktrees.
++#[test]
++fn folder_children_keep_their_project_names() {
++    let mut workspaces = crate::session_model::of_snapshot(&layout_tests::snapshot(4)).workspaces;
++    for workspace in &mut workspaces {
++        workspace.worktree = None;
++    }
++    workspaces[0].cwd = "/work/Chrome".into();
++    workspaces[0].label = "Chrome".into();
++    workspaces[1].cwd = "/work/Chrome/PKshortcuts".into();
++    workspaces[1].label = "PKshortcuts".into();
++    workspaces[1].branch = Some("main".into());
++    workspaces[2].cwd = "/work/Chrome/PKtraduction".into();
++    workspaces[2].label = "PKtraduction".into();
++    workspaces[2].branch = Some("main".into());
++    assert_eq!(workspace_label(&workspaces[1], true), "PKshortcuts");
++    assert_eq!(workspace_label(&workspaces[2], true), "PKtraduction");
++}
++
++/// A repository whose row sits before its hub in the daemon's order still
++/// keeps its linked worktrees under the hub, hidden when the hub folds:
++/// the daemon's order must not let them escape.
++#[test]
++fn a_hub_claims_its_childrens_worktrees_whatever_the_daemon_order() {
++    let mut workspaces = crate::session_model::of_snapshot(&layout_tests::snapshot(5)).workspaces;
++    // repo-a arrives before the hub workspace itself.
++    workspaces[0].cwd = "/hub/repo-a".into();
++    workspaces[0].worktree = worktree("/hub/repo-a/.git", false);
++    workspaces[1].cwd = "/trees/feature".into();
++    workspaces[1].worktree = worktree("/hub/repo-a/.git", true);
++    workspaces[2].cwd = "/hub".into();
++    workspaces[3].cwd = "/hub/repo-b".into();
++    workspaces[3].worktree = worktree("/hub/repo-b/.git", false);
++    workspaces[4].cwd = "/elsewhere".into();
++    workspaces[4].worktree = None;
++    let entries = super::super::visible_workspace_entries(&workspaces, &Default::default(), &[]);
++    assert_eq!(
++        entries,
++        vec![
++            (2, false, Some("folder:/hub".into())),
++            (0, true, Some("/hub/repo-a/.git".into())),
++            (1, true, None),
++            (3, true, None),
++            (4, false, None),
++        ]
++    );
++    // Folding the hub hides the repository and its worktrees with it.
++    let collapsed = std::collections::HashSet::from(["folder:/hub".into()]);
++    assert_eq!(
++        super::super::visible_workspace_entries(&workspaces, &collapsed, &[]),
++        vec![(2, false, Some("folder:/hub".into())), (4, false, None)]
++    );
++}
++
++/// A folded hub's head speaks for the blocked work its hidden linked
++/// worktrees carry, not only for its children's own statuses.
++#[test]
++fn a_folded_hubs_status_covers_its_childrens_worktrees() {
++    use crate::config::ChangeCounts;
++    let mut workspaces = crate::session_model::of_snapshot(&layout_tests::snapshot(5)).workspaces;
++    workspaces[0].cwd = "/hub".into();
++    workspaces[0].status = AgentStatus::Idle;
++    workspaces[1].cwd = "/hub/repo-a".into();
++    workspaces[1].worktree = worktree("/hub/repo-a/.git", false);
++    workspaces[1].status = AgentStatus::Idle;
++    workspaces[2].cwd = "/trees/feature".into();
++    workspaces[2].worktree = worktree("/hub/repo-a/.git", true);
++    workspaces[2].status = AgentStatus::Blocked;
++    // A second Git child, so the hub forms at all; its own work rests.
++    workspaces[3].cwd = "/hub/repo-b".into();
++    workspaces[3].worktree = worktree("/hub/repo-b/.git", false);
++    workspaces[3].status = AgentStatus::Idle;
++    workspaces[4].cwd = "/elsewhere".into();
++    workspaces[4].worktree = None;
++    let collapsed = std::collections::HashSet::from(["folder:/hub".into()]);
++    let folders = super::super::workspaces::FolderStatuses::of(&workspaces, &collapsed, &[]);
++    assert_eq!(
++        super::super::workspaces::displayed_workspace_status(
++            &workspaces,
++            &workspaces[0],
++            &collapsed,
++            &folders,
++        ),
++        AgentStatus::Blocked
++    );
++    // The setting only moves statuses; it plays no part here, but the badge
++    // caller passes one, so name it once for the reader.
++    let _mode = ChangeCounts::Local;
++}
++
++/// Projects Herdr opened as plain folders carry no worktree metadata, but a
++/// branch they report still says Git: two of them under one folder group,
++/// and their rows keep their project names.
++#[test]
++fn a_hubs_directory_projects_group_on_their_reported_branches() {
++    let mut workspaces = crate::session_model::of_snapshot(&layout_tests::snapshot(4)).workspaces;
++    for workspace in &mut workspaces {
++        workspace.worktree = None;
++    }
++    workspaces[0].cwd = "/hub".into();
++    workspaces[0].label = "hub".into();
++    workspaces[1].cwd = "/hub/one".into();
++    workspaces[1].label = "one".into();
++    workspaces[1].branch = Some("main".into());
++    workspaces[2].cwd = "/hub/two".into();
++    workspaces[2].label = "two".into();
++    workspaces[2].branch = Some("main".into());
++    workspaces[3].cwd = "/elsewhere".into();
++    let entries = super::super::visible_workspace_entries(&workspaces, &Default::default(), &[]);
++    assert_eq!(
++        entries,
++        vec![
++            (0, false, Some("folder:/hub".into())),
++            (1, true, None),
++            (2, true, None),
++            (3, false, None),
++        ]
++    );
++    // Plain projects keep their names as folder children.
++    assert_eq!(workspace_label(&workspaces[1], true), "one");
++    assert_eq!(workspace_label(&workspaces[2], true), "two");
++    // A child without any Git signal stays out of the count.
++    workspaces[2].branch = None;
++    assert_eq!(
++        super::super::visible_workspace_entries(&workspaces, &Default::default(), &[]),
++        vec![
++            (0, false, None),
++            (1, false, None),
++            (2, false, None),
++            (3, false, None),
++        ]
++    );
+ }
+diff --git a/crates/sheprd-gpui/src/sidebar/workspaces.rs b/crates/sheprd-gpui/src/sidebar/workspaces.rs
+index 9e6d8266e..7e6f3fde2 100644
+--- a/crates/sheprd-gpui/src/sidebar/workspaces.rs
++++ b/crates/sheprd-gpui/src/sidebar/workspaces.rs
+@@ -17,6 +17,175 @@ use crate::config::{ChangeCounts, Theme};
+ use sheprd_client::protocol::AgentStatus;
+ use sheprd_session::Workspace;
+ use std::collections::{HashMap, HashSet};
++use std::path::Path;
++
++#[derive(Debug)]
++struct FolderGroup {
++    head: usize,
++    children: Vec<usize>,
++    key: String,
++}
++
++#[derive(Clone)]
++enum FolderRule {
++    All,
++    Git,
++    Prefix(String),
++}
++
++fn expand_group_root(root: &str) -> Option<String> {
++    let root = root.trim().trim_end_matches(['/', '\\']);
++    let expanded = if root == "~" || root.starts_with("~/") {
++        let home = sheprd_client::local_path::home_dir()?;
++        if root == "~" {
++            home
++        } else {
++            home.join(&root[2..])
++        }
++    } else {
++        Path::new(root).to_path_buf()
++    };
++    Some(
++        expanded
++            .to_string_lossy()
++            .trim_end_matches(['/', '\\'])
++            .to_owned(),
++    )
++}
++
++fn folder_group_key(root: &str) -> String {
++    format!("folder:{root}")
++}
++
++fn trim_group_path(path: &str) -> &str {
++    let trimmed = path.trim().trim_end_matches(['/', '\\']);
++    if trimmed.is_empty() && path.starts_with('/') {
++        "/"
++    } else {
++        trimmed
++    }
++}
++
++/// Open workspaces directly beneath configured folders, grouped beneath the
++/// workspace opened on each folder itself. The folder workspace is the
++/// selectable, foldable head; the children are ordinary workspaces and keep
++/// their own daemon ids. A linked worktree is never a folder child: it stays
++/// under its own repository's row, inside the hub or out of it.
++fn folder_groups(workspaces: &[Workspace], roots: &[String]) -> Vec<FolderGroup> {
++    let grouped = grouped_keys(workspaces);
++    // A checkout some repository's row claims as its linked worktree.
++    let repository_linked = |workspace: &Workspace| {
++        workspace
++            .worktree
++            .as_ref()
++            .is_some_and(|tree| tree.linked && grouped.contains(tree.key.as_str()))
++    };
++    let mut candidates = HashMap::<String, (usize, FolderRule)>::new();
++    for root in roots.iter().filter_map(|root| expand_group_root(root)) {
++        if let Some(head) = workspaces
++            .iter()
++            .position(|workspace| trim_group_path(&workspace.cwd) == root)
++        {
++            candidates.insert(root, (head, FolderRule::All));
++        }
++    }
++    for (head, parent) in workspaces.iter().enumerate() {
++        let root = trim_group_path(&parent.cwd);
++        let children: Vec<_> = workspaces
++            .iter()
++            .filter(|workspace| {
++                !repository_linked(workspace)
++                    && Path::new(&workspace.cwd)
++                        .parent()
++                        .is_some_and(|path| trim_group_path(&path.to_string_lossy()) == root)
++            })
++            .collect();
++        // Herdr attaches worktree metadata only once it made a worktree, so
++        // a repository opened as a plain folder has none. A branch it does
++        // report, daemon or kept alike, still names a Git checkout, so it
++        // counts: the rule reads what is already known, never the user's
++        // disk.
++        let git_children = children
++            .iter()
++            .filter(|workspace| known_git(workspace))
++            .count();
++        let prefix = Path::new(root)
++            .file_name()
++            .and_then(|name| name.to_str())
++            .map(|name| format!("{name}_"));
++        let prefixed_children = prefix.as_deref().is_some_and(|prefix| {
++            children
++                .iter()
++                .filter(|workspace| {
++                    Path::new(&workspace.cwd)
++                        .file_name()
++                        .and_then(|name| name.to_str())
++                        .is_some_and(|name| name.starts_with(prefix))
++                })
++                .count()
++                >= 2
++        });
++        if git_children >= 2 || prefixed_children {
++            let rule = prefix
++                .filter(|_| prefixed_children)
++                .map_or(FolderRule::Git, FolderRule::Prefix);
++            candidates.entry(root.to_owned()).or_insert((head, rule));
++        }
++    }
++    let mut ordered_roots: Vec<(String, usize, FolderRule)> = candidates
++        .into_iter()
++        .map(|(root, (head, rule))| (root, head, rule))
++        .collect();
++    ordered_roots.sort_by_key(|(root, _, _)| std::cmp::Reverse(root.len()));
++    let mut claimed = HashSet::new();
++    let mut groups = Vec::new();
++    for (root, head, rule) in ordered_roots {
++        if claimed.contains(&root) {
++            continue;
++        }
++        let children: Vec<_> = workspaces
++            .iter()
++            .enumerate()
++            .filter(|(index, workspace)| {
++                *index != head
++                    && !claimed.contains(trim_group_path(&workspace.cwd))
++                    && !repository_linked(workspace)
++                    && Path::new(&workspace.cwd)
++                        .parent()
++                        .is_some_and(|parent| trim_group_path(&parent.to_string_lossy()) == root)
++                    && match &rule {
++                        FolderRule::All => true,
++                        FolderRule::Git => known_git(workspace),
++                        FolderRule::Prefix(prefix) => Path::new(&workspace.cwd)
++                            .file_name()
++                            .and_then(|name| name.to_str())
++                            .is_some_and(|name| name.starts_with(prefix)),
++                    }
++            })
++            .map(|(index, _)| index)
++            .collect();
++        if children.is_empty() {
++            continue;
++        }
++        claimed.insert(root.clone());
++        for &child in &children {
++            claimed.insert(trim_group_path(&workspaces[child].cwd).to_owned());
++        }
++        groups.push(FolderGroup {
++            head,
++            children,
++            key: folder_group_key(&root),
++        });
++    }
++    groups
++}
++
++/// Whether the daemon or the app already knows the workspace is Git: worktree
++/// metadata when Herdr made one, else a branch it reports for a checkout it
++/// opened as a plain folder.
++fn known_git(workspace: &Workspace) -> bool {
++    workspace.worktree.is_some() || workspace.branch.is_some()
++}
+ 
+ /// The repositories that form a group: those with at least one parent and at
+ /// least one linked worktree among `workspaces`.
+@@ -73,27 +242,170 @@ pub(crate) fn workspace_entries(workspaces: &[Workspace]) -> Vec<(usize, bool)>
+ }
+ 
+ /// Visible rows as `(index, child, group)`: `group` names the repository a
+-/// parent row folds, on every parent of a group.
++/// parent row folds, on every parent of a group. A folder hub's child keeps
++/// its own repository group, and the group's linked worktrees follow it under
++/// the hub, hidden when the hub or their repository is folded.
++/// Each parent's linked worktrees, in the order `workspace_entries` lays them
++/// out: a parent's rows follow it, so a hub that claims the parent claims
++/// these with it.
++fn linked_by_parent(workspaces: &[Workspace]) -> HashMap<usize, Vec<usize>> {
++    let mut linked = HashMap::<usize, Vec<usize>>::new();
++    let mut parent = None;
++    for (index, child) in workspace_entries(workspaces) {
++        if child {
++            if let Some(parent) = parent {
++                linked.entry(parent).or_default().push(index);
++            }
++        } else {
++            parent = Some(index);
++        }
++    }
++    linked
++}
++
+ pub(super) fn visible_workspace_entries(
+     workspaces: &[Workspace],
+     collapsed: &HashSet<String>,
++    workspace_groups: &[String],
++) -> Vec<(usize, bool, Option<String>)> {
++    let folders = folder_groups(workspaces, workspace_groups);
++    visible_entries(workspaces, collapsed, &folders)
++}
++
++/// Moonframe groups projects explicitly, independently of their directories.
++#[cfg(feature = "moonframe")]
++pub(super) fn visible_repository_entries(
++    workspaces: &[Workspace],
++    collapsed: &HashSet<String>,
++) -> Vec<(usize, bool, Option<String>)> {
++    visible_entries(workspaces, collapsed, &[])
++}
++
++fn visible_entries(
++    workspaces: &[Workspace],
++    collapsed: &HashSet<String>,
++    folders: &[FolderGroup],
+ ) -> Vec<(usize, bool, Option<String>)> {
+     let grouped = grouped_keys(workspaces);
+-    workspace_entries(workspaces)
+-        .into_iter()
+-        .filter_map(|(index, child)| {
+-            let key = workspaces[index]
+-                .worktree
+-                .as_ref()
+-                .map(|tree| tree.key.as_str())
+-                .filter(|key| grouped.contains(key));
+-            if child && key.is_some_and(|key| collapsed.contains(key)) {
+-                return None;
++    // The repository key a parent workspace folds, when it heads a group.
++    let folded_group = |index: usize| {
++        workspaces[index]
++            .worktree
++            .as_ref()
++            .filter(|tree| !tree.linked && grouped.contains(tree.key.as_str()))
++            .map(|tree| tree.key.clone())
++    };
++    // Each parent's linked worktrees, in the order `workspace_entries` lays
++    // them out, so a parent claimed by a folder keeps them under its row.
++    let linked = if folders.is_empty() {
++        HashMap::new()
++    } else {
++        linked_by_parent(workspaces)
++    };
++    let folder_head = folders
++        .iter()
++        .enumerate()
++        .map(|(group, folder)| (folder.head, group))
++        .collect::<HashMap<_, _>>();
++    let folder_child = folders
++        .iter()
++        .enumerate()
++        .flat_map(|(group, folder)| {
++            folder
++                .children
++                .iter()
++                .copied()
++                .map(move |child| (child, group))
++        })
++        .collect::<HashMap<_, _>>();
++    // Linked worktrees a hub owns: their parent is the hub's head or one of
++    // its children. The hub's row places them, so the daemon-order pass must
++    // skip them wherever in that order they sit, folded hub or not.
++    let mut hub_linked = HashSet::new();
++    for (&parent, children) in &linked {
++        if folder_head.contains_key(&parent) || folder_child.contains_key(&parent) {
++            for &child in children {
++                hub_linked.insert(child);
+             }
+-            let group = key.filter(|_| !child).map(str::to_owned);
+-            Some((index, child, group))
++        }
++    }
++    let mut entries = Vec::new();
++    // Rows placed while walking a hub, so `workspace_entries`' own pass over
++    // the same indexes does not repeat them.
++    let mut placed = HashSet::new();
++    let place_linked = |linked: &HashMap<usize, Vec<usize>>,
++                        placed: &mut HashSet<usize>,
++                        parent: usize,
++                        entries: &mut Vec<(usize, bool, Option<String>)>| {
++        if let Some(children) = linked.get(&parent) {
++            for &child in children {
++                if placed.insert(child) {
++                    entries.push((child, true, None));
++                }
++            }
++        }
++    };
++    for (index, child) in workspace_entries(workspaces) {
++        if placed.contains(&index)
++            || hub_linked.contains(&index)
++            || folder_child.contains_key(&index)
++        {
++            continue;
++        }
++        if let Some(&group) = folder_head.get(&index) {
++            let folder = &folders[group];
++            entries.push((folder.head, false, Some(folder.key.clone())));
++            if collapsed.contains(&folder.key) {
++                continue;
++            }
++            // The hub itself may parent a repository group.
++            if folded_group(folder.head).is_some() {
++                place_linked(&linked, &mut placed, folder.head, &mut entries);
++            }
++            for &child in &folder.children {
++                let key = folded_group(child);
++                entries.push((child, true, key.clone()));
++                if key.is_none_or(|key| !collapsed.contains(&key)) {
++                    place_linked(&linked, &mut placed, child, &mut entries);
++                }
++            }
++            continue;
++        }
++        let key = workspaces[index]
++            .worktree
++            .as_ref()
++            .map(|tree| tree.key.as_str())
++            .filter(|key| grouped.contains(key));
++        if child && key.is_some_and(|key| collapsed.contains(key)) {
++            continue;
++        }
++        let group = key.filter(|_| !child).map(str::to_owned);
++        entries.push((index, child, group));
++    }
++    entries
++}
++
++fn workspace_git_input(workspace: &Workspace) -> Option<crate::pull_request::Input> {
++    let branch = workspace.branch.as_deref().filter(|branch| {
++        !branch.is_empty() && branch.len() <= 1024 && !branch.chars().any(char::is_control)
++    })?;
++    let worktree = workspace.worktree.as_ref().filter(|tree| {
++        tree.linked || !sheprd_github::checkout::left_checkout(&tree.key, &workspace.cwd)
++    });
++    if let Some(tree) = worktree {
++        return Some(crate::pull_request::Input {
++            checkout: None,
++            repo_key: Some(tree.key.clone()),
++            branch: branch.to_owned(),
++        });
++    }
++    Path::new(&workspace.cwd)
++        .is_absolute()
++        .then(|| crate::pull_request::Input {
++            checkout: Some(workspace.cwd.clone()),
++            repo_key: None,
++            branch: branch.to_owned(),
+         })
+-        .collect()
+ }
+ 
+ /// Cached pull request, change counts, dirty, note, and teleported marks for a worktree row, if
+@@ -112,13 +424,56 @@ pub(super) fn workspace_badge(
+     (note, muted): (Option<&str>, bool),
+     theme: &Theme,
+ ) -> Option<RowBadge> {
++    let input = workspace_git_input(workspace);
++    let tracked = git.0.and_then(|git| git.tracked());
++    // The live status belongs to the tracked checkout. A row reads it only
++    // when its own lookup key, or the folder it has instead of one, names
++    // that checkout: each session has its own focused row, so focus alone
++    // must never borrow another project's counts.
++    let tracks_this_workspace = tracked.is_some_and(|tracked| {
++        input.as_ref().map_or_else(
++            || tracked.checkout.as_deref() == Some(workspace.cwd.as_str()),
++            |input| input == tracked,
++        )
++    });
++    let focused_counts = tracks_this_workspace
++        .then(|| {
++            if git.1 == ChangeCounts::Local {
++                git.0
++                    .and_then(|git| git.status())
++                    .filter(|status| status.additions > 0 || status.deletions > 0)
++            } else {
++                None
++            }
++        })
++        .flatten();
++    let focused_dirty = tracks_this_workspace
++        .then(|| git.0.and_then(|git| git.uncommitted()))
++        .flatten();
++    let cached_counts = git
++        .0
++        .and_then(|git| input.as_ref().and_then(|input| git.counts_for_input(input)));
++    let cached_dirty = git
++        .0
++        .and_then(|git| input.as_ref().and_then(|input| git.dirty_for_input(input)));
+     let checkout = workspace
+         .worktree
+         .as_ref()
+         .map(|tree| tree.key.as_str())
+         .zip(workspace.branch.as_deref());
+     let Some((key, branch)) = checkout else {
+-        return RowBadge::new(None, None, false, false, false, muted);
++        return RowBadge::new(
++            None,
++            (git.1 == ChangeCounts::Local)
++                .then(|| focused_counts.or(cached_counts))
++                .flatten()
++                .filter(|status| status.additions > 0 || status.deletions > 0)
++                .map(|status| Counts::local(status.additions, status.deletions)),
++            focused_dirty.or(cached_dirty).unwrap_or(false),
++            false,
++            false,
++            muted,
++        );
+     };
+     let ((marks, endpoint), (git, counts)) = (marks, git);
+     // Kept SSH lookups include the checkout directory, unlike H1's
+@@ -152,8 +507,8 @@ pub(super) fn workspace_badge(
+             .as_ref()
+             .map(|pr| Counts::new(pr.additions, pr.deletions)),
+         // Untracked files have no line counts; the dirty mark still shows them.
+-        ChangeCounts::Local => git
+-            .and_then(|git| git.counts(key, branch))
++        ChangeCounts::Local => focused_counts
++            .or(cached_counts)
+             .filter(|status| status.additions > 0 || status.deletions > 0)
+             .map(|status| Counts::local(status.additions, status.deletions)),
+     };
+@@ -161,7 +516,7 @@ pub(super) fn workspace_badge(
+         pr.map(|pr| PrBadge::new(&pr, theme))
+             .or_else(|| unopened.then(|| PrBadge::unopened(theme))),
+         counts,
+-        git.and_then(|git| git.dirty(key, branch)).unwrap_or(false),
++        focused_dirty.or(cached_dirty).unwrap_or(false),
+         marks.find(endpoint, key, branch).is_some(),
+         note.is_some(),
+         muted,
+@@ -186,7 +541,9 @@ pub(crate) fn workspace_label(workspace: &Workspace, indented: bool) -> &str {
+         &workspace.label,
+         workspace.branch.as_deref(),
+         workspace.custom_label,
+-        indented,
++        // Only a linked worktree's row names its branch: a plain project
++        // grouped under a folder hub keeps its own name, whatever its branch.
++        indented && crate::worktree_identity::is_linked(workspace),
+     )
+ }
+ 
+@@ -209,30 +566,80 @@ pub(crate) fn label_of<'a>(
+ }
+ 
+ /// Collapsed groups show their most urgent member's status.
++/// The status each folded hub's head row shows, built once per render:
++/// `folder_groups` compares every workspace with every other, so rebuilding
++/// it per row would multiply that walk by the row count.
++#[derive(Default)]
++pub(super) struct FolderStatuses {
++    heads: HashMap<String, AgentStatus>,
++}
++
++impl FolderStatuses {
++    pub(super) fn of(
++        workspaces: &[Workspace],
++        collapsed: &HashSet<String>,
++        workspace_groups: &[String],
++    ) -> Self {
++        // Only a folded hub has a status to carry; repository keys are bare
++        // paths, so no other collapse asks for this.
++        let building = collapsed.iter().any(|key| key.starts_with("folder:"));
++        let heads = if building {
++            // A folded hub hides its children and the linked worktrees those
++            // children keep, so the hub's row speaks for all of their work.
++            let linked = linked_by_parent(workspaces);
++            folder_groups(workspaces, workspace_groups)
++                .into_iter()
++                .filter(|group| collapsed.contains(&group.key))
++                .map(|group| {
++                    let mut statuses = vec![workspaces[group.head].status];
++                    statuses.extend(group.children.iter().map(|&index| workspaces[index].status));
++                    for parent in std::iter::once(group.head).chain(group.children.iter().copied())
++                    {
++                        if let Some(children) = linked.get(&parent) {
++                            statuses.extend(children.iter().map(|&index| workspaces[index].status));
++                        }
++                    }
++                    let status = statuses
++                        .into_iter()
++                        .max_by_key(|status| status_priority(*status))
++                        .unwrap_or(workspaces[group.head].status);
++                    (workspaces[group.head].id.clone(), status)
++                })
++                .collect()
++        } else {
++            HashMap::new()
++        };
++        Self { heads }
++    }
++
++    fn head_status(&self, workspace: &Workspace) -> Option<AgentStatus> {
++        self.heads.get(&workspace.id).copied()
++    }
++}
++
+ pub(super) fn displayed_workspace_status(
+     workspaces: &[Workspace],
+     workspace: &Workspace,
+     collapsed: &HashSet<String>,
++    folders: &FolderStatuses,
+ ) -> AgentStatus {
+-    let Some(worktree) = workspace
++    let worktree_status = workspace
+         .worktree
+         .as_ref()
+-        .filter(|worktree| !worktree.linked)
+-    else {
+-        return workspace.status;
+-    };
+-    if !collapsed.contains(&worktree.key) {
+-        return workspace.status;
+-    }
+-    workspaces
+-        .iter()
+-        .filter(|candidate| {
+-            candidate
+-                .worktree
+-                .as_ref()
+-                .is_some_and(|candidate| candidate.key == worktree.key)
++        .filter(|worktree| !worktree.linked && collapsed.contains(&worktree.key))
++        .map(|worktree| {
++            workspaces
++                .iter()
++                .filter(|candidate| {
++                    candidate
++                        .worktree
++                        .as_ref()
++                        .is_some_and(|candidate| candidate.key == worktree.key)
++                })
++                .map(|candidate| candidate.status)
++                .max_by_key(|status| status_priority(*status))
++                .unwrap_or(workspace.status)
+         })
+-        .map(|candidate| candidate.status)
+-        .max_by_key(|status| status_priority(*status))
+-        .unwrap_or(workspace.status)
++        .unwrap_or(workspace.status);
++    folders.head_status(workspace).unwrap_or(worktree_status)
+ }
+diff --git a/crates/sheprd-vcs/src/git.rs b/crates/sheprd-vcs/src/git.rs
+index 4eed62eaa..4856dc0bc 100644
+--- a/crates/sheprd-vcs/src/git.rs
++++ b/crates/sheprd-vcs/src/git.rs
+@@ -9,6 +9,7 @@
+ //! Commit, push, and pull request creation are explicit user actions and are
+ //! never retried or replayed automatically.
+ mod ahead;
++mod cache;
+ mod create_pr;
+ mod error;
+ mod identity;
+@@ -280,6 +281,7 @@ impl Git {
+     pub fn track(&mut self, input: Option<Input>, refresh: bool, now: Instant) -> bool {
+         let mut changed = false;
+         if self.input != input {
++            self.keep_focused_status(now);
+             // A running action keeps running: its result still belongs to the
+             // checkout it was started for and is reported against that input.
+             self.input = input;
+diff --git a/crates/sheprd-vcs/src/git/cache.rs b/crates/sheprd-vcs/src/git/cache.rs
+new file mode 100644
+index 000000000..7e45b112f
+--- /dev/null
++++ b/crates/sheprd-vcs/src/git/cache.rs
+@@ -0,0 +1,54 @@
++//! The bounded answers the sidebar reads for every listed checkout.
++
++use super::{Answer, Counted, Git, Input, Instant, Status};
++
++impl Git {
++    /// Preserve the last focused status when the user switches workspaces.
++    /// Listed workspaces refresh more slowly, so this keeps their counts
++    /// visible while their next probe is pending.
++    pub(super) fn keep_focused_status(&mut self, now: Instant) {
++        let (Some(input), Some(lines)) = (self.input.clone(), self.status) else {
++            return;
++        };
++        let dirty = self.uncommitted.unwrap_or_else(|| lines.dirty());
++        let answer = if self.counted {
++            Answer::Counted(Counted { lines, dirty })
++        } else {
++            Answer::Dirty(dirty)
++        };
++        self.record_probe(input, Some(answer), now);
++    }
++
++    /// A checkout's cached dirty bit by its full input. Unlike [`Self::dirty`],
++    /// this also finds a local workspace Git resolved from its directory when
++    /// the daemon has no repository key for it.
++    pub fn dirty_for_input(&self, input: &Input) -> Option<bool> {
++        if self.input.as_ref() == Some(input)
++            && let Some(uncommitted) = self.uncommitted
++        {
++            return Some(uncommitted);
++        }
++        self.probes
++            .iter()
++            .find(|probe| probe.input == *input)
++            .and_then(|probe| probe.answer)
++            .map(Answer::dirty)
++    }
++
++    /// A checkout's cached line counts by its full input, including local
++    /// workspaces identified only by their directory and branch.
++    pub fn counts_for_input(&self, input: &Input) -> Option<Status> {
++        if self.input.as_ref() == Some(input)
++            && let Some(status) = self.status
++        {
++            return Some(status);
++        }
++        self.probes
++            .iter()
++            .find(|probe| probe.input == *input)
++            .and_then(|probe| match probe.answer {
++                Some(Answer::Counted(counted)) => Some(counted.lines),
++                _ => None,
++            })
++    }
++}
+diff --git a/crates/sheprd-vcs/src/git/tests/focused_status.rs b/crates/sheprd-vcs/src/git/tests/focused_status.rs
+index caceabfae..045a706a7 100644
+--- a/crates/sheprd-vcs/src/git/tests/focused_status.rs
++++ b/crates/sheprd-vcs/src/git/tests/focused_status.rs
+@@ -153,6 +153,38 @@ fn a_focused_zero_line_status_keeps_the_dirty_bit_in_the_cache() {
+     assert_eq!(peer.git.dirty("/repo/.git", "feature"), None);
+ }
+ 
++#[test]
++fn changing_focus_keeps_the_previous_checkout_counts_available() {
++    let mut peer = Peer::new();
++    let now = Instant::now();
++    let checkout = Input {
++        checkout: Some("/projects/one".into()),
++        repo_key: None,
++        branch: "main".into(),
++    };
++    let other = Input {
++        checkout: Some("/projects/two".into()),
++        repo_key: None,
++        branch: "main".into(),
++    };
++    peer.git.set_counted(true);
++    peer.git.track(Some(checkout.clone()), true, now);
++    peer.git.poll(now);
++    let (requested, job) = peer.request();
++    assert_eq!(requested, checkout);
++    assert!(matches!(job, Job::Status));
++    peer.complete(
++        requested,
++        Completion::Status(Ok(focused(status(12, 3, 0)))),
++        now,
++    );
++
++    let changed_project = now + REFRESH;
++    peer.git.track(Some(other), true, changed_project);
++    assert_eq!(peer.git.counts_for_input(&checkout), Some(status(12, 3, 0)));
++    assert_eq!(peer.git.dirty_for_input(&checkout), Some(true));
++}
++
+ fn mark_executable(path: &std::path::Path) {
+     #[cfg(unix)]
+     {

@@ -1,0 +1,1417 @@
+diff --git a/crates/sheprd-commands/src/lib.rs b/crates/sheprd-commands/src/lib.rs
+index b7ff9053a..b941519f4 100644
+--- a/crates/sheprd-commands/src/lib.rs
++++ b/crates/sheprd-commands/src/lib.rs
+@@ -95,6 +95,10 @@ pub enum Command {
+     Detach,
+     Reconnect,
+     Quit,
++    /// Relaunch the app in its other window kind: the classic window from
++    /// Moonframe, Moonframe from the classic one. Only a build with the
++    /// `moonframe` feature has the choice.
++    SwitchWindowMode,
+     Logs,
+     About,
+     OpenNotificationTarget,
+@@ -841,6 +845,11 @@ pub const COMMANDS: &[CommandInfo] = &[
+         name: "close_window",
+         message: "commands-close-window",
+     },
++    CommandInfo {
++        command: Command::SwitchWindowMode,
++        name: "switch_window_mode",
++        message: "commands-switch-window-mode",
++    },
+ ];
+ 
+ #[cfg(test)]
+diff --git a/crates/sheprd-commands/src/request.rs b/crates/sheprd-commands/src/request.rs
+index 525d5f27a..e4f2147ef 100644
+--- a/crates/sheprd-commands/src/request.rs
++++ b/crates/sheprd-commands/src/request.rs
+@@ -179,6 +179,7 @@ pub fn request(command: Command, snapshot: &ClientShellSnapshot) -> Option<(Meth
+         | Command::Detach
+         | Command::Reconnect
+         | Command::Quit
++        | Command::SwitchWindowMode
+         | Command::Logs
+         | Command::About
+         | Command::OpenNotificationTarget
+diff --git a/crates/sheprd-commands/src/tests.rs b/crates/sheprd-commands/src/tests.rs
+index 9d0a106bd..2e52991e1 100644
+--- a/crates/sheprd-commands/src/tests.rs
++++ b/crates/sheprd-commands/src/tests.rs
+@@ -144,6 +144,7 @@ fn catalog_has_all_native_commands_and_gpui_shortcuts() {
+         (ToggleFullScreen, &["ctrl-cmd-f"]),
+         (CycleWindows, &["cmd-`"]),
+         (CloseWindow, &["cmd-alt-shift-w"]),
++        (SwitchWindowMode, &[]),
+     ];
+     assert_eq!(COMMANDS.len(), expected.len());
+     let shortcuts: std::collections::HashSet<_> = COMMANDS
+@@ -263,6 +264,7 @@ fn gui_commands_never_send_daemon_requests() {
+         Command::ReviewChanges,
+         Command::GitMenu,
+         Command::ToggleAnnotate,
++        Command::SwitchWindowMode,
+     ] {
+         assert!(request(command, &s).is_none(), "{command:?}");
+     }
+diff --git a/crates/sheprd-gpui/config-gpui.example.toml b/crates/sheprd-gpui/config-gpui.example.toml
+index a74498885..2c79a63a4 100644
+--- a/crates/sheprd-gpui/config-gpui.example.toml
++++ b/crates/sheprd-gpui/config-gpui.example.toml
+@@ -96,6 +96,11 @@ show_repository_icons = true
+ # it; Herdr's `ui.status_indicators` stays the terminal client's. Working always
+ # moves. Also under Settings > Appearance > Indicators.
+ # status_icons = "dots"
++
++# The right-hand panel of changed files, always beside the terminals. It lists
++# the focused local checkout's uncommitted files and follows its Git status;
++# toggle it with `sheprd config set show_changes_panel true`.
++# show_changes_panel = false
+ # Draw a bar on the leading edge of each working, done, or blocked row, with
+ # any set. Also under Settings > Appearance > Indicators.
+ # edge_rail = false
+@@ -210,6 +215,14 @@ herdr_2_terminals = false
+ # Also under Settings > Tabs.
+ herdr_2_scrollback = 10000
+ 
++# Settings > Indicators: the focused agent's perimeter light in Moonframe.
++[edge_light]
++# Follow the agent status, or use a fixed sRGB color such as "#32D5FF".
++color = "auto"
++# Stroke width in logical pixels (1–12) and trail length in percent of the perimeter (5–50).
++width = 5
++trail = 16
++
+ [palette]
+ # Two short Shift taps open the unified palette in the focused GUI window.
+ # Cmd-Shift-P opens All; Cmd-P starts on Navigation. Ordinary Shift typing and
+@@ -433,6 +446,17 @@ size = 12
+ # filter.
+ # coordinator_suffix = "-coord"
+ 
++# Extra folders to fold even when their children are not Git checkouts. A hub
++# is detected automatically when the folder's own workspace is open beside at
++# least two direct child workspaces that are Git repositories, or when at least
++# two child folders start with the parent's name and an underscore (`Chrome`
++# with `Chrome_one` and `Chrome_two`). The folder itself is the selectable,
++# foldable row. Folding it hides the direct children. Accepts absolute paths
++# and `~/` paths.
++# workspace_groups = [
++#   "~/Documents/GitHub/PROJECTS/Chrome",
++# ]
++
+ # The activity bar: an icon column at the window's left edge. Workspaces is
+ # the sidebar beside the terminals; Orchestrator, Pull requests, and Issues
+ # show the focused workspace's orchestrator across the window on that list.
+diff --git a/crates/sheprd-gpui/locales/en-US/commands.ftl b/crates/sheprd-gpui/locales/en-US/commands.ftl
+index 9de4e105b..b7ff1323d 100644
+--- a/crates/sheprd-gpui/locales/en-US/commands.ftl
++++ b/crates/sheprd-gpui/locales/en-US/commands.ftl
+@@ -97,6 +97,8 @@ commands-swap-pane-down = Swap Pane Down
+ commands-swap-pane-left = Swap Pane Left
+ commands-swap-pane-right = Swap Pane Right
+ commands-swap-pane-up = Swap Pane Up
++# Relaunches the app in the window kind it is not showing.
++commands-switch-window-mode = Switch between Moonframe and classic windows
+ commands-themes = Themes
+ commands-toggle-all-hosts = Collapse or Expand All Hosts
+ commands-toggle-annotate = Toggle Annotate
+diff --git a/crates/sheprd-gpui/locales/en-US/settings.ftl b/crates/sheprd-gpui/locales/en-US/settings.ftl
+index cb6bfb912..de6305c1f 100644
+--- a/crates/sheprd-gpui/locales/en-US/settings.ftl
++++ b/crates/sheprd-gpui/locales/en-US/settings.ftl
+@@ -129,6 +129,8 @@ settings-sidebar-device-footer = Device footer
+ settings-sidebar-device-footer-description = The device picker and its buttons. Auto shows it with two or more devices.
+ settings-sidebar-change-counts = Change counts
+ settings-sidebar-change-counts-description = The +added/-deleted lines under a worktree: its pull request's, or its uncommitted changes against HEAD.
++settings-sidebar-show-changes-panel = Show Changed panel
++settings-sidebar-show-changes-panel-description = Keep the focused project's uncommitted file list beside the terminals.
+ settings-sidebar-show-agents = Show agents
+ settings-sidebar-show-agents-description = List running agents in the sidebar.
+ settings-sidebar-agents-placement = Agents placement
+diff --git a/crates/sheprd-gpui/locales/en-US/window-notices.ftl b/crates/sheprd-gpui/locales/en-US/window-notices.ftl
+index 14c8eb729..efb8afe9d 100644
+--- a/crates/sheprd-gpui/locales/en-US/window-notices.ftl
++++ b/crates/sheprd-gpui/locales/en-US/window-notices.ftl
+@@ -67,3 +67,4 @@ window-notices-checkpoint-restored = Restored a checkpoint of { $branch }
+ window-notices-checkpoint-not-restored = Checkpoint not restored: { $error }
+ # $cause is what the failed Git commands or worker reported.
+ window-notices-checkpoint-not-restored-cause = Checkpoint not restored: { $error }: { $cause }
++window-notices-no-moonframe = This build has no Moonframe window to switch to.
+diff --git a/crates/sheprd-gpui/moonframe/app/mods/activity/main.luau b/crates/sheprd-gpui/moonframe/app/mods/activity/main.luau
+index dfbf10cdc..cbd9ce76f 100644
+--- a/crates/sheprd-gpui/moonframe/app/mods/activity/main.luau
++++ b/crates/sheprd-gpui/moonframe/app/mods/activity/main.luau
+@@ -84,7 +84,7 @@ return mod {
+ 			-- own button and dialog): say what to change, and an agent changes
+ 			-- this layout, asking before each edit. Over a release's
+ 			-- compiled-in layout it edits the user's copies in
+-			-- `~/.config/sheprd`; with no `app.acp` there is no agent.
++			-- `~/.config/sheprd-moonframe`; with no `app.acp` there is no agent.
+ 			if app.acp then ui.row {
+ 				class = "activity-feedback",
+ 				align = "center",
+diff --git a/crates/sheprd-gpui/src/actions.rs b/crates/sheprd-gpui/src/actions.rs
+index a3be08072..d9dad6d05 100644
+--- a/crates/sheprd-gpui/src/actions.rs
++++ b/crates/sheprd-gpui/src/actions.rs
+@@ -114,6 +114,20 @@ pub(crate) struct SetBadgePreview {
+ /// otherwise the keymap from the last validated config, or the catalog
+ /// defaults before any config has loaded.
+ pub(crate) fn bind_keys(cx: &mut App) {
++    // The Moonframe Root uses these keys for focus traversal. Only remove
++    // those actions when the terminal itself (not a child input) has focus.
++    cx.bind_keys([
++        KeyBinding::new(
++            "tab",
++            gpui::Unbind("root::Tab".into()),
++            Some("SheprdTerminalInput"),
++        ),
++        KeyBinding::new(
++            "shift-tab",
++            gpui::Unbind("root::TabPrev".into()),
++            Some("SheprdTerminalInput"),
++        ),
++    ]);
+     let keymap = cx
+         .try_global::<crate::window::ActiveServerKeymap>()
+         .and_then(|active| active.0.clone())
+diff --git a/crates/sheprd-gpui/src/app/stores.rs b/crates/sheprd-gpui/src/app/stores.rs
+index d3f8faf17..8533d69cf 100644
+--- a/crates/sheprd-gpui/src/app/stores.rs
++++ b/crates/sheprd-gpui/src/app/stores.rs
+@@ -3,6 +3,9 @@
+ 
+ use gpui::App;
+ 
++#[cfg(feature = "moonframe")]
++use crate::sidebar::hosted::project_groups::Groups;
++
+ /// Each store the main view reads. Fixtures and native tests start on the
+ /// defaults, so they never read, overwrite, or ask about the user's data.
+ pub(crate) struct Stores {
+@@ -20,6 +23,8 @@ pub(crate) struct Stores {
+     notification_mutes: crate::notification_mutes::Mutes,
+     overview_marks: crate::overview::Marks,
+     palette_frecency: crate::palette::Frecency,
++    #[cfg(feature = "moonframe")]
++    project_groups: Groups,
+     review_viewed: crate::review::Viewed,
+     taskbar: crate::taskbar::Taskbar,
+     window_state: Option<crate::window_state::WindowState>,
+@@ -63,6 +68,8 @@ impl Stores {
+             notification_mutes,
+             overview_marks: read(personal, crate::overview::Marks::load),
+             palette_frecency: read(personal, crate::palette::Frecency::load),
++            #[cfg(feature = "moonframe")]
++            project_groups: read(personal, Groups::load),
+             review_viewed: read(personal, crate::review::Viewed::load),
+             // Whether the launcher is installed is read once here, never
+             // while a window opens.
+@@ -89,6 +96,8 @@ impl Stores {
+         self.overview_marks.install(cx);
+         self.notification_mutes.install(cx);
+         self.palette_frecency.install(cx);
++        #[cfg(feature = "moonframe")]
++        self.project_groups.install(cx);
+         self.dispatch_history.install(cx);
+         self.worktree_landing.install(cx);
+         self.chat_modes.install(cx);
+diff --git a/crates/sheprd-gpui/src/config.rs b/crates/sheprd-gpui/src/config.rs
+index 627f780f6..fe10c0775 100644
+--- a/crates/sheprd-gpui/src/config.rs
++++ b/crates/sheprd-gpui/src/config.rs
+@@ -26,6 +26,7 @@ mod daemon;
+ mod daytona;
+ mod devices;
+ mod diagnostic;
++mod edge_light;
+ mod edit;
+ mod error;
+ pub(crate) mod favorite_themes;
+@@ -83,6 +84,7 @@ pub(crate) use daemon::daemon_config_path;
+ use daemon::{Daemon, daemon_settings};
+ use devices::MAX_DEVICES;
+ pub(crate) use devices::{DeviceSettings, KeybindingSource};
++pub use edge_light::EdgeLight;
+ pub(crate) use edit::{Layer, parse_value};
+ pub(crate) use error::{Error, ThemeParseError};
+ pub use features::{Feature, Features};
+@@ -205,6 +207,7 @@ pub struct Config {
+     pub daytona: DaytonaConfig,
+     /// Per saved device, by catalog profile ID.
+     pub(crate) devices: BTreeMap<String, DeviceSettings>,
++    pub edge_light: EdgeLight,
+     /// A bar on the leading edge of each working, blocked, or done row,
+     /// whichever status icons are drawn.
+     pub edge_rail: bool,
+@@ -271,6 +274,8 @@ pub struct Config {
+     /// header visible. Set in Settings > Sidebar or with
+     /// `sheprd config set show_agents_header false`.
+     pub show_agents_header: bool,
++    /// The right-hand panel of changed files, beside the terminals.
++    pub show_changes_panel: bool,
+     /// The mark before a device's name in the sidebar, in the layouts that
+     /// draw one: where the device runs and how it is reached.
+     pub show_device_icons: bool,
+@@ -440,6 +445,7 @@ impl Default for Config {
+             contrast: Contrast::default(),
+             daytona: DaytonaConfig::default(),
+             devices: BTreeMap::new(),
++            edge_light: EdgeLight::default(),
+             edge_rail: false,
+             editor_command: None,
+             favorite_themes: Vec::new(),
+@@ -473,6 +479,7 @@ impl Default for Config {
+             remove_merged_worktrees: false,
+             show_agents: true,
+             show_agents_header: true,
++            show_changes_panel: false,
+             show_device_icons: true,
+             show_gpu_load: false,
+             show_listening_ports: true,
+@@ -538,6 +545,7 @@ struct Settings {
+     contrast: Contrast,
+     daytona: DaytonaConfig,
+     devices: BTreeMap<String, DeviceSettings>,
++    edge_light: EdgeLight,
+     edge_rail: Option<bool>,
+     editor_command: Option<crate::editor::EditorCommand>,
+     favorite_themes: Vec<String>,
+@@ -566,6 +574,7 @@ struct Settings {
+     remove_merged_worktrees: Option<bool>,
+     show_agents: Option<bool>,
+     show_agents_header: Option<bool>,
++    show_changes_panel: Option<bool>,
+     show_device_icons: Option<bool>,
+     show_gpu_load: Option<bool>,
+     show_listening_ports: Option<bool>,
+@@ -639,14 +648,14 @@ impl Config {
+     }
+ 
+     pub fn path() -> Result<PathBuf> {
+-        Ok(config_root()?.join("herdr/config-gpui.toml"))
++        Ok(config_root()?.join("herdr/config-gpui-pk.toml"))
+     }
+ 
+     /// Where mods live, one folder each (`docs/mods-plan.md`). Beside this
+     /// app's config rather than at Herdr's top level, so a folder Herdr adds
+     /// later cannot collide with it.
+     pub fn mods_dir() -> Result<PathBuf> {
+-        Ok(config_root()?.join("herdr/gpui-mods"))
++        Ok(config_root()?.join("herdr/gpui-mods-pk"))
+     }
+ 
+     pub fn local_path() -> Result<PathBuf> {
+@@ -900,6 +909,7 @@ impl Config {
+         config.remove_merged_worktrees = settings.remove_merged_worktrees.unwrap_or(false);
+         config.show_agents = settings.show_agents.unwrap_or(true);
+         config.show_agents_header = settings.show_agents_header.unwrap_or(true);
++        config.show_changes_panel = settings.show_changes_panel.unwrap_or(false);
+         config.show_device_icons = settings.show_device_icons.unwrap_or(true);
+         config.show_gpu_load = settings.show_gpu_load.unwrap_or(false);
+         config.show_listening_ports = settings.show_listening_ports.unwrap_or(true);
+@@ -923,6 +933,7 @@ impl Config {
+         config.ssh = settings.ssh;
+         let (status_icons, legacy_rail) = status_icons::SavedIcons::resolve(settings.status_icons);
+         config.status_icons = status_icons;
++        config.edge_light = settings.edge_light;
+         config.edge_rail = settings.edge_rail.unwrap_or(legacy_rail);
+         config.zen = settings.zen.try_into()?;
+         config.undo_close_tab = settings.undo_close_tab.try_into()?;
+diff --git a/crates/sheprd-gpui/src/config/preferences.rs b/crates/sheprd-gpui/src/config/preferences.rs
+index 0bbab2542..a8c1ae495 100644
+--- a/crates/sheprd-gpui/src/config/preferences.rs
++++ b/crates/sheprd-gpui/src/config/preferences.rs
+@@ -36,6 +36,7 @@ pub(crate) enum Preference {
+     AgentCheckpoints(bool),
+     ShowListeningPorts(bool),
+     ShowAgentsHeader(bool),
++    ShowChangesPanel(bool),
+     /// `herdr_2_terminals`: new tabs on this computer run in herdr-core.
+     Herdr2Terminals(bool),
+     /// `herdr_2_scrollback`: lines each Herdr 2 terminal keeps.
+@@ -52,6 +53,9 @@ pub(crate) enum Preference {
+     TabLayout(TabLayoutMode),
+     /// `[undo_close_tab] enabled`: closed tabs wait before Herdr closes them.
+     UndoCloseTab(bool),
++    EdgeLightColor(Option<u32>),
++    EdgeLightWidth(u8),
++    EdgeLightTrail(u8),
+     /// `edge_rail`: the bar on busy and finished rows.
+     EdgeRail(bool),
+     ShowDeviceIcons(bool),
+@@ -196,6 +200,9 @@ impl Config {
+                 Preference::ShowAgentsHeader(value) => {
+                     (None, "show_agents_header", Some(value.into()))
+                 }
++                Preference::ShowChangesPanel(value) => {
++                    (None, "show_changes_panel", Some(value.into()))
++                }
+                 Preference::Herdr2Terminals(value) => {
+                     (None, "herdr_2_terminals", Some(value.into()))
+                 }
+@@ -219,6 +226,17 @@ impl Config {
+                 Preference::StatusIcons(value) => {
+                     (None, "status_icons", Some(value.as_str().into()))
+                 }
++                Preference::EdgeLightColor(color) => (
++                    Some("edge_light"),
++                    "color",
++                    color.map(|rgb| format!("#{rgb:06X}").into()),
++                ),
++                Preference::EdgeLightWidth(value) => {
++                    (Some("edge_light"), "width", Some(i64::from(value).into()))
++                }
++                Preference::EdgeLightTrail(value) => {
++                    (Some("edge_light"), "trail", Some(i64::from(value).into()))
++                }
+                 Preference::EdgeRail(value) => (None, "edge_rail", Some(value.into())),
+                 Preference::TabAgentTitle(value) => {
+                     (Some("tab_labels"), "agent_title", Some(value.into()))
+diff --git a/crates/sheprd-gpui/src/config/preferences/tests.rs b/crates/sheprd-gpui/src/config/preferences/tests.rs
+index 5d60646eb..445917114 100644
+--- a/crates/sheprd-gpui/src/config/preferences/tests.rs
++++ b/crates/sheprd-gpui/src/config/preferences/tests.rs
+@@ -18,6 +18,7 @@ fn targeted_preferences_round_trip_and_reset_without_erasing_unknown_toml() -> a
+         Preference::ShowNetworkQuality(true),
+         Preference::AgentCheckpoints(false),
+         Preference::ShowListeningPorts(false),
++        Preference::ShowChangesPanel(true),
+         Preference::ShowSidebarSearch(false),
+         Preference::ShowRepositoryIcons(false),
+         Preference::ShowDeviceIcons(false),
+@@ -49,6 +50,7 @@ fn targeted_preferences_round_trip_and_reset_without_erasing_unknown_toml() -> a
+     assert_eq!(table["show_network_quality"].as_bool(), Some(true));
+     assert_eq!(table["agent_checkpoints"].as_bool(), Some(false));
+     assert_eq!(table["show_listening_ports"].as_bool(), Some(false));
++    assert_eq!(table["show_changes_panel"].as_bool(), Some(true));
+     assert_eq!(table["show_sidebar_search"].as_bool(), Some(false));
+     assert_eq!(table["show_repository_icons"].as_bool(), Some(false));
+     assert_eq!(table["show_device_icons"].as_bool(), Some(false));
+diff --git a/crates/sheprd-gpui/src/config/tests.rs b/crates/sheprd-gpui/src/config/tests.rs
+index b932df662..5ef0bdb77 100644
+--- a/crates/sheprd-gpui/src/config/tests.rs
++++ b/crates/sheprd-gpui/src/config/tests.rs
+@@ -12,6 +12,7 @@ mod backdrop;
+ mod bitmap_fonts;
+ mod bold_color;
+ mod change_counts;
++mod changes_panel;
+ mod cjk_fonts;
+ mod cloud_setup;
+ mod code;
+@@ -25,6 +26,7 @@ mod device_icons;
+ mod device_theme;
+ mod diagnostic_text;
+ mod discovery;
++mod edge_light;
+ mod edit;
+ mod favorite_themes;
+ mod features;
+diff --git a/crates/sheprd-gpui/src/control/client/help.rs b/crates/sheprd-gpui/src/control/client/help.rs
+index d2e802d7e..4713d739c 100644
+--- a/crates/sheprd-gpui/src/control/client/help.rs
++++ b/crates/sheprd-gpui/src/control/client/help.rs
+@@ -154,7 +154,7 @@ fn family(name: &str) -> &'static str {
+             "sheprd fleet [status]\n    The fleet as this computer's daemon keeps it: members, hosts, who\n    admitted or added each, and how many computers may reach each host.\n    Exits 4 when this computer is in no fleet.\nsheprd fleet members|hosts\n    One of those lists.\nsheprd fleet open\n    Show Settings > Fleet, where computers this Sheprd reaches are\n    invited and hosts shared.\nsheprd fleet remove MEMBER\nsheprd fleet remove-host HOST\n    Ask in Settings > Fleet to remove a member (by ID or name; the user\n    picks why there, which decides what goes with it) or a host\n    everywhere. Nothing is removed until the user confirms there.\nsheprd fleet scrub MACHINE\n    Ask in Settings > Fleet to remove every way a fleet reaches a machine\n    this Sheprd connects to (by device ID or name): its authorized_keys\n    lines and the relay agent's entries, over SSH. The last resort for a\n    host no member can reach or a fleet that is gone; the user confirms\n    there.\nsheprd fleet invite MACHINE|--all\n    Ask in Settings > Fleet to invite a computer this Sheprd reaches that\n    is in no fleet (by device ID or name), or every such computer at once.\n    The user confirms there.\nsheprd fleet join [MACHINE]\n    Offer in Settings > Fleet to join the fleet a computer this Sheprd\n    reaches is a member of, while this computer is in none. The user\n    clicks Join there."
+         }
+         "mod" => {
+-            "sheprd mod [list]\n    The mods the window runs, where each draws, and any error. Mods are\n    folders in <config>/herdr/gpui-mods; saving a file reloads its mod.\n    Exits 4 when there are none.\nsheprd mod reload NAME\n    Read a mod's files again now.\nsheprd mod open NAME\n    Show a mod's activity bar app in the window's body. Exits 5 when no\n    running mod of that name has one, 8 while the activity bar is off.\nsheprd mod panel [show|hide|toggle]\n    The panel of mod sections on the window's right: whether it shows and\n    which mods have a section, or show, hide, or toggle it.\nsheprd mod logs NAME [--lines N]\n    The last lines it wrote with herdr.log (default 50, at most 200).\nsheprd mod check DIR\n    Load a mod folder, run its init and view once, and report what it\n    draws. Runs here; Sheprd need not run. Exits 1 with the error and\n    its line when the mod is invalid."
++            "sheprd mod [list]\n    The mods the window runs, where each draws, and any error. Mods are\n    folders in <config>/herdr/gpui-mods-pk; saving a file reloads its mod.\n    Exits 4 when there are none.\nsheprd mod reload NAME\n    Read a mod's files again now.\nsheprd mod open NAME\n    Show a mod's activity bar app in the window's body. Exits 5 when no\n    running mod of that name has one, 8 while the activity bar is off.\nsheprd mod panel [show|hide|toggle]\n    The panel of mod sections on the window's right: whether it shows and\n    which mods have a section, or show, hide, or toggle it.\nsheprd mod logs NAME [--lines N]\n    The last lines it wrote with herdr.log (default 50, at most 200).\nsheprd mod check DIR\n    Load a mod folder, run its init and view once, and report what it\n    draws. Runs here; Sheprd need not run. Exits 1 with the error and\n    its line when the mod is invalid."
+         }
+         "search" => {
+             "sheprd search symbol|file QUERY... [--limit N]\n    Go to Symbol or Go to File over the current directory's checkout,\n    printing paths relative to its root. Runs here; Sheprd need not run."
+diff --git a/crates/sheprd-gpui/src/lib.rs b/crates/sheprd-gpui/src/lib.rs
+index 9bafbad58..6073672bd 100644
+--- a/crates/sheprd-gpui/src/lib.rs
++++ b/crates/sheprd-gpui/src/lib.rs
+@@ -26,6 +26,7 @@ mod bundled;
+ mod caffeine;
+ mod caption;
+ mod caret;
++mod changes_panel;
+ mod chat;
+ mod cli;
+ mod close_modal;
+diff --git a/crates/sheprd-gpui/src/luau_window.rs b/crates/sheprd-gpui/src/luau_window.rs
+index 3084fb9e3..0d7f242e5 100644
+--- a/crates/sheprd-gpui/src/luau_window.rs
++++ b/crates/sheprd-gpui/src/luau_window.rs
+@@ -30,7 +30,8 @@ mod theme;
+ /// each mod's state). The classic window keeps its own under `herdr`, so
+ /// neither reads or writes the other's. Moonframe finds these through `HOME`
+ /// or the XDG variables, which Windows does not set for apps it starts.
+-const NAME: &str = "sheprd";
++// Keep the PK profile and Moonframe's persisted layout at their existing path.
++const NAME: &str = "sheprd-moonframe";
+ /// The layout, compiled in: a release has no checkout to read it from.
+ #[cfg(not(feature = "moonframe-studio"))]
+ #[derive(moonframe::rust_embed::RustEmbed)]
+@@ -145,7 +146,9 @@ impl Feeds {
+     fn offer(&self, last: &mut Published, state: HostedState) -> bool {
+         // `palette` is for the toolkit, not mods.
+         let load = self.load.offer(&mut last.load, state.load);
+-        let main = self.main.offer(&mut last.main, state.main);
++        let mut main = state.main;
++        main["status_version"] = pk_version().into();
++        let main = self.main.offer(&mut last.main, main);
+         let theme = self.theme.offer(&mut last.theme, state.theme);
+         load && main && theme
+     }
+@@ -198,6 +201,7 @@ fn action(message: &Data) -> Option<Action> {
+                 key,
+             })
+         })
++        .or_else(|| project_group_action(message))
+         .or_else(|| {
+             let target = text("target")?;
+             text("move_workspace").map(|workspace| Action::MoveWorkspace {
+@@ -217,9 +221,47 @@ fn action(message: &Data) -> Option<Action> {
+         .or_else(|| text("select_device").map(Action::SelectDevice))
+         .or_else(|| flag("fold_all").map(Action::FoldAll))
+         .or_else(|| flag("toggle_agent_sort").map(|_| Action::ToggleAgentSort))
++        .or_else(|| {
++            flag("toggle_caffeine")
++                .filter(|toggle| *toggle)
++                .map(|_| Action::ToggleCaffeine)
++        })
+         .or_else(|| flag("open_build_pr").map(|_| Action::OpenBuildPullRequest))
+         .or_else(|| text("usage").map(Action::Usage))
+         .or_else(|| flag("usage_refresh").map(|_| Action::UsageRefresh))
++        .or_else(|| {
++            flag("check_for_updates")
++                .filter(|check| *check)
++                .map(|_| Action::CheckForUpdates)
++        })
++}
++
++pub(crate) fn pk_version() -> &'static str {
++    include_str!("../../../docs/pk/CHANGELOG.md")
++        .lines()
++        .filter_map(|line| line.strip_prefix("## ["))
++        .find_map(|line| line.split_once("] - ").map(|(version, _)| version))
++        .unwrap_or(crate::APP_VERSION)
++}
++
++fn project_group_action(message: &Data) -> Option<Action> {
++    let field = |key| message.get(key).and_then(Data::as_str);
++    let id = || uuid::Uuid::parse_str(field("id")?).ok();
++    match field("project_group")? {
++        "create" => Some(Action::CreateProjectGroup(field("name")?.to_owned())),
++        "remove" => Some(Action::RemoveProjectGroup(id()?)),
++        "fold" => Some(Action::ToggleProjectGroup(id()?)),
++        "open" => Some(Action::OpenProjectGroup(id()?)),
++        "move" => Some(Action::AssignProjectGroup {
++            workspace: field("workspace")?.to_owned(),
++            group: if message.get("id").is_some() {
++                Some(id()?)
++            } else {
++                None
++            },
++        }),
++        _ => None,
++    }
+ }
+ 
+ /// A drag of the sidebar's edge: `pointer = { sidebar_width = true }` sends
+@@ -369,9 +411,9 @@ pub(crate) fn run() -> ExitCode {
+     let moonframe = Moonframe::new(NAME)
+         .title(crate::constants::WINDOW_TITLE)
+         .app_id(crate::constants::LINUX_APP_ID)
+-        .version(crate::constants::APP_VERSION)
++        .version(pk_version())
+         // The sparkles: ask an agent to change the layout or add something.
+-        // Over the compiled-in layout it writes to `~/.config/sheprd`, the
++        // Over the compiled-in layout it writes to `~/.config/sheprd-moonframe`, the
+         // user's copies, never the release's own files.
+         .keep(["feedback"]);
+     // The sources, so saving reloads and the agent edits them in place.
+@@ -409,6 +451,7 @@ struct SheprdRegion {
+     /// The main region's watch on the keyboard; see `keep_terminal_focus`.
+     _focus: Vec<Subscription>,
+     _sizes: Option<Subscription>,
++    _caffeine: Option<Subscription>,
+     view: AnyView,
+ }
+ 
+@@ -427,6 +470,7 @@ impl SheprdRegion {
+             Some("header") => Some(Region::Header),
+             Some("sidebar") => Some(Region::Sidebar),
+             Some("status") => Some(Region::StatusBar),
++            Some("status-metrics") => Some(Region::StatusMetrics),
+             Some("titlebar") => Some(Region::TitleBar),
+             _ => None,
+         };
+@@ -446,6 +490,7 @@ impl SheprdRegion {
+                 if last.replace(sizes) != Some(sizes) {
+                     messenger.send(Data::map([
+                         ("activity_bar", f64::from(sizes.activity_bar).into()),
++                        ("details_toggle", sizes.details_toggle.into()),
+                         ("devices", f64::from(sizes.devices).into()),
+                         ("header", f64::from(sizes.header).into()),
+                         ("height", f64::from(sizes.height).into()),
+@@ -462,6 +507,12 @@ impl SheprdRegion {
+                 report(sizes);
+             })
+         });
++        let caffeine = region.is_none().then(|| {
++            let wake = shared.borrow().wake.clone();
++            crate::caffeine::watch_cup(cx, move || {
++                let _ = wake.try_send(());
++            })
++        });
+         let overlay = region.is_none().then(|| host.region(Region::Overlay, cx));
+         let focus = match region {
+             None => keep_terminal_focus(host.focus_handle(cx), window, cx),
+@@ -483,6 +534,7 @@ impl SheprdRegion {
+             overlay,
+             _focus: focus,
+             _sizes: sizes,
++            _caffeine: caffeine,
+             view,
+         }
+     }
+@@ -564,7 +616,7 @@ fn publish_state(
+     cx.spawn_in(window, async move |_, cx| {
+         let mut follow = theme::Follow::default();
+         let mut last = Published::default();
+-        let mut stamp: Option<Stamp> = None;
++        let mut stamp: Option<(Stamp, u64, crate::caffeine::Cup)> = None;
+         let mut refresh = Instant::now() + REFRESH;
+         loop {
+             let wait = refresh.saturating_duration_since(Instant::now());
+@@ -583,7 +635,12 @@ fn publish_state(
+                 refresh = Instant::now() + REFRESH;
+             }
+             let alive = cx.update(|_, cx| {
+-                let now = host.stamp(cx);
++                let groups = cx.try_global::<crate::sidebar::hosted::project_groups::Groups>();
++                let now = (
++                    host.stamp(cx),
++                    groups.map_or(0, |groups| groups.revision()),
++                    crate::caffeine::cup(cx),
++                );
+                 if due || stamp.as_ref() != Some(&now) {
+                     let state = host.state(cx);
+                     follow.apply(&state.palette, cx);
+diff --git a/crates/sheprd-gpui/src/menu/page.rs b/crates/sheprd-gpui/src/menu/page.rs
+index ad90432ae..a380a0c7e 100644
+--- a/crates/sheprd-gpui/src/menu/page.rs
++++ b/crates/sheprd-gpui/src/menu/page.rs
+@@ -179,6 +179,9 @@ pub(crate) enum WorkspaceMenuAction {
+     GoToTeleported,
+     /// Forget that this checkout's work was teleported away.
+     ClearTeleported,
++    /// Forget a retained project: its row leaves Spaces until its folder is
++    /// opened again.
++    RemoveProject,
+     Checkpoints,
+     /// Send one prompt to several agents, or reopen their comparison.
+     FanOut,
+@@ -194,6 +197,9 @@ pub(crate) enum WorkspaceMenuAction {
+     /// applied at once: the mute belongs to this client, never the daemon.
+     Mute,
+     Unmute,
++    /// Show a local workspace folder in Finder or the system file manager.
++    #[cfg(any(target_os = "macos", target_os = "linux"))]
++    RevealInFileManager,
+ }
+ 
+ impl Page {
+@@ -288,7 +294,12 @@ impl WorkspaceMenuAction {
+     /// Whether the popover draws the action in its header, not with the
+     /// tiles and rows.
+     pub(crate) fn in_header(self) -> bool {
+-        matches!(self, Self::Mute | Self::Unmute)
++        match self {
++            Self::Mute | Self::Unmute => true,
++            #[cfg(any(target_os = "macos", target_os = "linux"))]
++            Self::RevealInFileManager => true,
++            _ => false,
++        }
+     }
+ 
+     /// Embedded icon for the row, so each action is recognizable before reading.
+@@ -309,6 +320,7 @@ impl WorkspaceMenuAction {
+             Self::Teleport | Self::GoToTeleported => "icons/teleport.svg",
+             Self::TeleportBack => "icons/teleport-back.svg",
+             Self::ClearTeleported => "icons/x.svg",
++            Self::RemoveProject => "icons/x.svg",
+             Self::Checkpoints => "icons/refresh.svg",
+             Self::FanOut => "icons/fan-out.svg",
+             Self::Orchestrator => "icons/github.svg",
+@@ -318,6 +330,8 @@ impl WorkspaceMenuAction {
+             Self::Script(_) => "icons/play.svg",
+             Self::Mute => crate::icons::MUTED,
+             Self::Unmute => "icons/bell.svg",
++            #[cfg(any(target_os = "macos", target_os = "linux"))]
++            Self::RevealInFileManager => "icons/file.svg",
+             Self::PullRequest => return None,
+         })
+     }
+diff --git a/crates/sheprd-gpui/src/menu/pr/tests.rs b/crates/sheprd-gpui/src/menu/pr/tests.rs
+index e2aebea7c..c6b68183b 100644
+--- a/crates/sheprd-gpui/src/menu/pr/tests.rs
++++ b/crates/sheprd-gpui/src/menu/pr/tests.rs
+@@ -215,7 +215,8 @@ fn compact_pr_is_the_only_metadata_action(cx: &mut gpui::TestAppContext) {
+         let view = view.read(cx);
+         let actions = view.workspace_menu_actions();
+         assert!(actions[0].in_header());
+-        actions.len() - 1
++        // Header controls draw no row; the count is of the rows beneath them.
++        actions.iter().filter(|action| !action.in_header()).count()
+     });
+     assert_eq!(rows, 7);
+     let panel = cx.debug_bounds("menu-panel").unwrap().size.height;
+diff --git a/crates/sheprd-gpui/src/menu/settings.rs b/crates/sheprd-gpui/src/menu/settings.rs
+index 14e4cf3a0..8044fd77d 100644
+--- a/crates/sheprd-gpui/src/menu/settings.rs
++++ b/crates/sheprd-gpui/src/menu/settings.rs
+@@ -429,6 +429,7 @@ impl SheprdWindow {
+                 | Command::ToggleFullScreen
+                 | Command::CycleWindows
+                 | Command::CloseWindow
++                | Command::SwitchWindowMode
+                 | Command::ReloadConfig => 2,
+                 Command::OpenNotificationTarget => 1,
+             };
+diff --git a/crates/sheprd-gpui/src/mods.rs b/crates/sheprd-gpui/src/mods.rs
+index 4342b4a8e..4d4daaaa5 100644
+--- a/crates/sheprd-gpui/src/mods.rs
++++ b/crates/sheprd-gpui/src/mods.rs
+@@ -1,5 +1,5 @@
+ //! Mods (`docs/mods-plan.md`): sandboxed Luau folders under
+-//! `<config>/herdr/gpui-mods/` that add status bar items, sidebar sections,
++//! `<config>/herdr/gpui-mods-pk/` that add status bar items, sidebar sections,
+ //! and palette commands. `herdr-mods` loads and checks them; this module runs
+ //! each on a worker thread of its own and draws the trees they return.
+ //!
+@@ -52,6 +52,8 @@ pub(crate) struct Mods {
+     pace: Pace,
+     /// The right-hand panel's sections and motion; see `panel`.
+     panel: panel::PanelState,
++    /// The built-in changed-files section in that panel.
++    pub(crate) changes: crate::changes_panel::ChangesPanel,
+ }
+ 
+ impl Default for Mods {
+@@ -67,6 +69,7 @@ impl Default for Mods {
+             offered: None,
+             pace: Pace::new(STATE_GAP),
+             panel: panel::PanelState::default(),
++            changes: crate::changes_panel::ChangesPanel::default(),
+         }
+     }
+ }
+diff --git a/crates/sheprd-gpui/src/mods/panel.rs b/crates/sheprd-gpui/src/mods/panel.rs
+index 68043f0ae..e3a55bb4c 100644
+--- a/crates/sheprd-gpui/src/mods/panel.rs
++++ b/crates/sheprd-gpui/src/mods/panel.rs
+@@ -66,7 +66,8 @@ impl SheprdWindow {
+     /// Sets the panel opening or closing to match its sections and the
+     /// user's choice; whether it is moving, so the window draws again.
+     pub(crate) fn update_mod_panel(&mut self) -> bool {
+-        let open = !self.mods.panel.hidden && !self.mods.panel_sections().is_empty();
++        let open = !self.mods.panel.hidden
++            && (self.config.show_changes_panel || !self.mods.panel_sections().is_empty());
+         let now = motion::now();
+         let first = !std::mem::replace(&mut self.mods.panel.placed, true);
+         let was = self.mods.panel.motion.is_open();
+@@ -153,6 +154,10 @@ impl SheprdWindow {
+     fn render_mod_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+         let theme = &self.theme;
+         let size = self.config.ui.size;
++        let changes = self
++            .config
++            .show_changes_panel
++            .then(|| self.render_changes_panel(cx).into_any_element());
+         let sections: Vec<AnyElement> = self
+             .mods
+             .panel_sections()
+@@ -231,7 +236,11 @@ impl SheprdWindow {
+             .id("mod-panel")
+             .debug_selector(|| "mod-panel".into())
+             .role(Role::Complementary)
+-            .aria_label("Mods")
++            .aria_label(if self.config.show_changes_panel {
++                "Changed files and mods"
++            } else {
++                "Mods"
++            })
+             .flex()
+             .flex_col()
+             .h_full()
+@@ -242,6 +251,7 @@ impl SheprdWindow {
+             .border_color(rgb(theme.active))
+             .text_size(px(size))
+             .text_color(rgb(theme.foreground))
++            .children(changes)
+             .children(sections)
+     }
+ }
+diff --git a/crates/sheprd-gpui/src/palette.rs b/crates/sheprd-gpui/src/palette.rs
+index ab05cb78e..56aa4c187 100644
+--- a/crates/sheprd-gpui/src/palette.rs
++++ b/crates/sheprd-gpui/src/palette.rs
+@@ -770,6 +770,8 @@ impl SheprdWindow {
+                         self.live.supports_edit_scrollback || palette.core_view.is_some()
+                     }
+                     Command::ToggleMenuBar => crate::menus::IN_WINDOW,
++                    // Only a build with the Moonframe window has a choice.
++                    Command::SwitchWindowMode => cfg!(feature = "moonframe"),
+                     Command::OpenMachine | Command::NewMachine => cfg!(target_os = "macos"),
+                     _ => true,
+                 })
+diff --git a/crates/sheprd-gpui/src/settings_window.rs b/crates/sheprd-gpui/src/settings_window.rs
+index 535e3e4f1..d1ca3bd5d 100644
+--- a/crates/sheprd-gpui/src/settings_window.rs
++++ b/crates/sheprd-gpui/src/settings_window.rs
+@@ -56,6 +56,11 @@ use crate::{
+ };
+ use gpui::{prelude::*, *};
+ 
++#[cfg(any(target_os = "macos", target_os = "linux"))]
++pub(crate) fn reveal_path(path: std::path::PathBuf, cx: &mut App) {
++    pages::open_path(true, path, cx);
++}
++
+ actions!(settings_window, [Close]);
+ 
+ pub(crate) fn key_bindings() -> [KeyBinding; 2] {
+@@ -192,7 +197,7 @@ struct SettingsWindow {
+     /// A slider being dragged, or released and saving, that writes only on
+     /// release.
+     number_preview: Option<inputs::NumberPreview>,
+-    /// The host colour being typed as hex, if any.
++    /// The colour being typed as hex, if any.
+     hex_edit: Option<sidebar::HexEdit>,
+     #[cfg(windows)]
+     launch_at_login: launch_at_login::LaunchAtLogin,
+diff --git a/crates/sheprd-gpui/src/settings_window/catalog.rs b/crates/sheprd-gpui/src/settings_window/catalog.rs
+index 0ff34f894..4c3201c76 100644
+--- a/crates/sheprd-gpui/src/settings_window/catalog.rs
++++ b/crates/sheprd-gpui/src/settings_window/catalog.rs
+@@ -159,6 +159,12 @@ pub(super) const CATALOG: &[Entry] = &[
+         "settings-sidebar-change-counts",
+         "settings-sidebar-change-counts-description",
+     ),
++    entry(
++        Section::Sidebar,
++        "sidebar-show-changes-panel",
++        "settings-sidebar-show-changes-panel",
++        "settings-sidebar-show-changes-panel-description",
++    ),
+     entry(
+         Section::Sidebar,
+         "sidebar-show-agents",
+@@ -237,6 +243,24 @@ pub(super) const CATALOG: &[Entry] = &[
+         "settings-indicators-edge-rail",
+         "settings-indicators-edge-rail-description",
+     ),
++    entry(
++        Section::Indicators,
++        "edge-light-color",
++        "settings-indicators-edge-light-color",
++        "settings-indicators-edge-light-color-description",
++    ),
++    entry(
++        Section::Indicators,
++        "edge-light-width",
++        "settings-indicators-edge-light-width",
++        "settings-indicators-edge-light-width-description",
++    ),
++    entry(
++        Section::Indicators,
++        "edge-light-trail",
++        "settings-indicators-edge-light-trail",
++        "settings-indicators-edge-light-trail-description",
++    ),
+     entry(
+         Section::Indicators,
+         "indicators-sets",
+diff --git a/crates/sheprd-gpui/src/settings_window/controls/tests.rs b/crates/sheprd-gpui/src/settings_window/controls/tests.rs
+index 97ea83c7a..30947f942 100644
+--- a/crates/sheprd-gpui/src/settings_window/controls/tests.rs
++++ b/crates/sheprd-gpui/src/settings_window/controls/tests.rs
+@@ -8,6 +8,7 @@ mod agents_placement;
+ mod automations;
+ mod backdrop;
+ mod change_counts;
++mod changed_panel;
+ mod chat_code;
+ mod chat_width;
+ mod device_icons;
+@@ -140,6 +141,7 @@ fn sidebar_rows_stack_inside_the_body_and_layout_picks_are_drafts(cx: &mut TestA
+         for title_id in [
+             "sidebar-layout-title",
+             "sidebar-select-title",
++            "sidebar-show-changes-panel-title",
+             "sidebar-show-agents-title",
+             "sidebar-show-search-title",
+             "sidebar-repository-icons-title",
+diff --git a/crates/sheprd-gpui/src/settings_window/inputs.rs b/crates/sheprd-gpui/src/settings_window/inputs.rs
+index 4ca0fcee2..0a8d051fc 100644
+--- a/crates/sheprd-gpui/src/settings_window/inputs.rs
++++ b/crates/sheprd-gpui/src/settings_window/inputs.rs
+@@ -19,6 +19,8 @@ use std::ops::RangeInclusive;
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub(in crate::settings_window) enum NumberField {
+     ChatMaxWidth,
++    EdgeLightWidth,
++    EdgeLightTrail,
+     Spacing(Spacing),
+     FontSize(FontFace),
+     ToastDelay,
+@@ -31,6 +33,8 @@ impl NumberField {
+     pub(in crate::settings_window) fn selector(self) -> &'static str {
+         match self {
+             Self::ChatMaxWidth => "chat-width-control",
++            Self::EdgeLightWidth => "edge-light-width-control",
++            Self::EdgeLightTrail => "edge-light-trail-control",
+             Self::Spacing(spacing) => spacing.control(),
+             Self::FontSize(face) => size_control(face),
+             Self::ToastDelay => "notif-delay-control",
+@@ -47,6 +51,14 @@ impl NumberField {
+                 let range = crate::config::chat::MAX_WIDTH_RANGE;
+                 f32::from(*range.start())..=f32::from(*range.end())
+             }
++            Self::EdgeLightWidth | Self::EdgeLightTrail => {
++                let range = if self == Self::EdgeLightWidth {
++                    crate::config::EdgeLight::WIDTH
++                } else {
++                    crate::config::EdgeLight::TRAIL
++                };
++                f32::from(*range.start())..=f32::from(*range.end())
++            }
+             Self::Spacing(spacing) => spacing.range(),
+             Self::FontSize(_) => FONT_SIZE_RANGE,
+             Self::ToastDelay => 0.0..=3600.0,
+@@ -275,6 +287,8 @@ impl SettingsWindow {
+                 if matches!(
+                     field,
+                     NumberField::ChatMaxWidth
++                        | NumberField::EdgeLightWidth
++                        | NumberField::EdgeLightTrail
+                         | NumberField::SoundVolume
+                         | NumberField::TerminalPadding(..)
+                 ) && field.range().contains(&value)
+@@ -299,6 +313,12 @@ impl SettingsWindow {
+                 NumberField::ChatMaxWidth => {
+                     self.save_preference(Preference::ChatMaxWidth(value as u16), cx);
+                 }
++                NumberField::EdgeLightWidth => {
++                    self.save_preference(Preference::EdgeLightWidth(value as u8), cx)
++                }
++                NumberField::EdgeLightTrail => {
++                    self.save_preference(Preference::EdgeLightTrail(value as u8), cx)
++                }
+                 NumberField::ToastDelay => {
+                     self.save_preference(Preference::NotificationDelay(Some(value as u64)), cx);
+                 }
+diff --git a/crates/sheprd-gpui/src/settings_window/pages/sidebar.rs b/crates/sheprd-gpui/src/settings_window/pages/sidebar.rs
+index fd97056d3..ef379f60d 100644
+--- a/crates/sheprd-gpui/src/settings_window/pages/sidebar.rs
++++ b/crates/sheprd-gpui/src/settings_window/pages/sidebar.rs
+@@ -304,6 +304,20 @@ impl SettingsWindow {
+                     }),
+                 )),
+             )
++            .child(
++                ui::row(
++                    theme,
++                    "sidebar-show-changes-panel",
++                    fl!("settings-sidebar-show-changes-panel"),
++                )
++                .description(fl!("settings-sidebar-show-changes-panel-description"))
++                .switch(self.preference_toggle(
++                    "sidebar-show-changes-panel-toggle",
++                    self.config.show_changes_panel,
++                    Preference::ShowChangesPanel(!self.config.show_changes_panel),
++                    cx,
++                )),
++            )
+             .child(
+                 ui::row(
+                     theme,
+@@ -460,7 +474,7 @@ impl SettingsWindow {
+             let hex = self
+                 .hex_edit
+                 .as_ref()
+-                .filter(|edit| edit.host == host)
++                .filter(|edit| matches!(&edit.target, super::super::sidebar::HexTarget::Host(label) if label == &host))
+                 .map(|edit| (edit.input.clone(), edit.invalid));
+             let (changed, editing) = (host.clone(), host.clone());
+             page = page.child(ui::swatch_row(
+diff --git a/crates/sheprd-gpui/src/settings_window/sidebar.rs b/crates/sheprd-gpui/src/settings_window/sidebar.rs
+index c3f3eda7b..19db5c7ee 100644
+--- a/crates/sheprd-gpui/src/settings_window/sidebar.rs
++++ b/crates/sheprd-gpui/src/settings_window/sidebar.rs
+@@ -175,10 +175,14 @@ impl SidebarIntent {
+     }
+ }
+ 
+-/// The host colour being typed as hex, for the host it was opened on: rows
+-/// can reorder while it is open.
++pub(super) enum HexTarget {
++    Host(String),
++    EdgeLight,
++}
++
++/// Keep the target with its input: hosts can reorder before a colour is saved.
+ pub(super) struct HexEdit {
+-    pub host: String,
++    pub target: HexTarget,
+     pub input: Entity<SearchInput>,
+     pub invalid: bool,
+     pub _blur: Subscription,
+@@ -448,6 +452,21 @@ impl SettingsWindow {
+         host: &str,
+         window: &mut Window,
+         cx: &mut Context<Self>,
++    ) {
++        let color = self
++            .host_rows(cx)
++            .into_iter()
++            .find(|(label, ..)| label == host)
++            .and_then(|(_, color, _)| color);
++        self.begin_color_edit(HexTarget::Host(host.to_owned()), color, window, cx);
++    }
++
++    pub(super) fn begin_color_edit(
++        &mut self,
++        target: HexTarget,
++        color: Option<u32>,
++        window: &mut Window,
++        cx: &mut Context<Self>,
+     ) {
+         if self.quitting || self.closing.is_some() {
+             return;
+@@ -455,11 +474,7 @@ impl SettingsWindow {
+         if !self.finish_hex_edit(true, cx) {
+             self.finish_hex_edit(false, cx);
+         }
+-        let current = self
+-            .host_rows(cx)
+-            .into_iter()
+-            .find(|(label, ..)| label == host)
+-            .and_then(|(_, color, _)| color)
++        let current = color
+             .map(|color| format!("{color:06x}"))
+             .unwrap_or_default();
+         let input = cx.new(SearchInput::new);
+@@ -474,7 +489,7 @@ impl SettingsWindow {
+             this.finish_hex_edit(true, cx);
+         });
+         self.hex_edit = Some(HexEdit {
+-            host: host.to_owned(),
++            target,
+             input,
+             invalid: false,
+             _blur: blur,
+@@ -502,10 +517,15 @@ impl SettingsWindow {
+         } else {
+             None
+         };
+-        let host = std::mem::take(&mut edit.host);
+-        self.hex_edit = None;
+-        if let Some(color) = color {
+-            self.set_host_color(&host, Some(color), cx);
++        if let Some(edit) = self.hex_edit.take()
++            && let Some(color) = color
++        {
++            match edit.target {
++                HexTarget::Host(host) => self.set_host_color(&host, Some(color), cx),
++                HexTarget::EdgeLight => {
++                    self.save_preference(Preference::EdgeLightColor(Some(color)), cx)
++                }
++            }
+         }
+         cx.notify();
+         true
+diff --git a/crates/sheprd-gpui/src/settings_window/ui.rs b/crates/sheprd-gpui/src/settings_window/ui.rs
+index b6f5e3f16..13577effc 100644
+--- a/crates/sheprd-gpui/src/settings_window/ui.rs
++++ b/crates/sheprd-gpui/src/settings_window/ui.rs
+@@ -16,7 +16,9 @@ pub(in crate::settings_window) use number::{
+     Look, Number, NumberChange, NumberEdit, Unit, number, parse_number,
+ };
+ pub(in crate::settings_window) use popover::{Dropdown, dropdown};
+-pub(in crate::settings_window) use swatches::{HostColorChange, parse_hex_input, swatch_row};
++pub(in crate::settings_window) use swatches::{
++    HostColorChange, parse_hex_input, swatch, swatch_row,
++};
+ 
+ pub(in crate::settings_window) const ROW_HEIGHT: f32 = 38.;
+ 
+diff --git a/crates/sheprd-gpui/src/window.rs b/crates/sheprd-gpui/src/window.rs
+index 712aa42d7..6ae333ec3 100644
+--- a/crates/sheprd-gpui/src/window.rs
++++ b/crates/sheprd-gpui/src/window.rs
+@@ -19,6 +19,7 @@ mod construct;
+ mod copy_mode;
+ mod device_themes;
+ mod double_shift;
++mod edge_light;
+ pub(crate) mod file_drop;
+ mod file_links;
+ pub(crate) use file_links::FileLink;
+@@ -39,6 +40,7 @@ mod lifecycle;
+ pub(crate) mod main_window;
+ pub(crate) use lifecycle::reasserts;
+ mod links;
++mod mode;
+ mod monitors;
+ pub(crate) use links::PressedLink;
+ mod mouse;
+@@ -131,6 +133,9 @@ pub(crate) struct SheprdWindow {
+     pub(crate) _window_closed: Subscription,
+     /// Another window may edit a note this one shows.
+     pub(crate) _worktree_notes: Subscription,
++    /// What About knows about the official releases, fetched read-only once
++    /// per run: a dev build has no release identity for the updater.
++    pub(crate) about_official: crate::about::OfficialCheck,
+     pub(crate) activation_deadline: Option<std::time::Instant>,
+     pub(crate) active: bool,
+     /// The activity bar's panel and filter.
+@@ -774,6 +779,9 @@ impl SheprdWindow {
+             self.discard_composition(cx);
+         }
+         self.poll_github(window, cx);
++        if self.about_official.poll() {
++            cx.notify();
++        }
+         if self.poll_gitlab_avatars() {
+             cx.notify();
+         }
+@@ -790,6 +798,9 @@ impl SheprdWindow {
+         if self.update_git() {
+             cx.notify();
+         }
++        if self.follow_changes_panel(cx) {
++            cx.notify();
++        }
+         if self.update_usage(cx) {
+             cx.notify();
+         }
+diff --git a/crates/sheprd-gpui/src/window/accessibility.rs b/crates/sheprd-gpui/src/window/accessibility.rs
+index 36b5ac8cb..764d647d5 100644
+--- a/crates/sheprd-gpui/src/window/accessibility.rs
++++ b/crates/sheprd-gpui/src/window/accessibility.rs
+@@ -27,6 +27,9 @@ impl SheprdWindow {
+     ) -> Stateful<Div> {
+         terminal
+             .track_focus(&self.focus)
++            .when(self.focus.is_focused(window), |terminal| {
++                terminal.key_context("SheprdTerminalInput")
++            })
+             .role(Role::Terminal)
+             .aria_label(fl!("window-input-terminal"))
+             // AccessKit maps Terminal to AXTextArea on macOS. SetValue makes
+diff --git a/crates/sheprd-gpui/src/window/commands.rs b/crates/sheprd-gpui/src/window/commands.rs
+index 6f19884ca..fd83701dc 100644
+--- a/crates/sheprd-gpui/src/window/commands.rs
++++ b/crates/sheprd-gpui/src/window/commands.rs
+@@ -730,6 +730,20 @@ impl SheprdWindow {
+                 cx.quit();
+                 return;
+             }
++            Command::SwitchWindowMode => {
++                let current: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
++                match super::mode::relaunch_args(&current, cfg!(feature = "moonframe")) {
++                    Some(args) => {
++                        super::mode::relaunch(&args);
++                        cx.quit();
++                    }
++                    None => {
++                        self.local_error = Some(fl!("window-notices-no-moonframe"));
++                        cx.notify();
++                    }
++                }
++                return;
++            }
+             Command::RenameTab => {
+                 self.rename_focused_tab(window, cx);
+                 return;
+@@ -856,7 +870,7 @@ impl SheprdWindow {
+         if agents {
+             return self.step_agents(command, window, cx);
+         }
+-        let workspaces = self.sidebar_workspaces();
++        let workspaces = self.sidebar_workspaces(cx);
+         let rows: Vec<(usize, &str)> = workspaces
+             .iter()
+             .map(|(host, id)| (*host, id.as_str()))
+@@ -873,13 +887,8 @@ impl SheprdWindow {
+             return false;
+         };
+         let id = id.to_owned();
+-        let target = NavigationTarget::Workspace(id.as_str());
+-        if host == selected {
+-            self.navigate(target, cx);
+-        } else {
+-            let endpoint = self.endpoints[host].id.clone();
+-            self.navigate_endpoint(&endpoint, target, cx);
+-        }
++        let endpoint = self.endpoints[host].id.clone();
++        self.activate_sidebar_workspace(&endpoint, &id, window, cx);
+         false
+     }
+ 
+diff --git a/crates/sheprd-gpui/src/window/construct.rs b/crates/sheprd-gpui/src/window/construct.rs
+index 8c05c7acd..54da7b33e 100644
+--- a/crates/sheprd-gpui/src/window/construct.rs
++++ b/crates/sheprd-gpui/src/window/construct.rs
+@@ -157,6 +157,7 @@ impl SheprdWindow {
+             _terminal_focus: terminal_focus,
+             _window_closed: window_closed,
+             _worktree_notes: worktree_notes,
++            about_official: Default::default(),
+             activation_deadline: None,
+             active: window.is_window_active(),
+             activity: Default::default(),
+diff --git a/crates/sheprd-gpui/src/window/mode.rs b/crates/sheprd-gpui/src/window/mode.rs
+new file mode 100644
+index 000000000..76459c73e
+--- /dev/null
++++ b/crates/sheprd-gpui/src/window/mode.rs
+@@ -0,0 +1,97 @@
++//! Switching between the app's own window and Moonframe.
++//!
++//! A plain launch opens Moonframe in a build with it; `--classic` asks for the
++//! app's own window. The other kind is therefore one relaunch away, with or
++//! without that argument, and this process quits once the new one is on its way.
++
++use std::ffi::OsString;
++
++/// The arguments a relaunch needs to open the window kind this process is
++/// not: `--classic` from Moonframe (a plain launch), none from the classic
++/// window, whose plain launch is Moonframe. `None` when the build has no
++/// Moonframe window to switch to.
++pub(super) fn relaunch_args(current: &[OsString], moonframe: bool) -> Option<Vec<OsString>> {
++    moonframe.then(|| {
++        if current.is_empty() {
++            vec![OsString::from("--classic")]
++        } else {
++            Vec::new()
++        }
++    })
++}
++
++/// Starts this executable again with `args`, once this process has quit.
++#[cfg(unix)]
++pub(super) fn relaunch(args: &[OsString]) {
++    use std::process::Stdio;
++    let Ok(exe) = std::env::current_exe() else {
++        return;
++    };
++    let mut command = sheprd_client::new_command("sh");
++    command
++        .arg("-c")
++        .arg("sleep 1; exec \"$0\" \"$@\"")
++        .arg(exe)
++        .args(args)
++        .stdin(Stdio::null())
++        .stdout(Stdio::null())
++        .stderr(Stdio::null());
++    if let Err(error) = command.spawn() {
++        tracing::warn!(%error, "could not relaunch Sheprd in its other window");
++    }
++}
++
++#[cfg(windows)]
++pub(super) fn relaunch(args: &[OsString]) {
++    use std::process::Stdio;
++    let Ok(exe) = std::env::current_exe() else {
++        return;
++    };
++    let mut command = sheprd_client::new_command(&exe);
++    command
++        .args(args)
++        .stdin(Stdio::null())
++        .stdout(Stdio::null())
++        .stderr(Stdio::null());
++    if let Err(error) = command.spawn() {
++        tracing::warn!(%error, "could not relaunch Sheprd in its other window");
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_plain_launch_switches_to_the_classic_window() {
++        // A plain launch opens Moonframe in a build with it, so its other
++        // window is the classic one.
++        assert_eq!(
++            relaunch_args(&[], true),
++            Some(vec![OsString::from("--classic")])
++        );
++    }
++
++    #[test]
++    fn a_classic_launch_switches_back_to_moonframe() {
++        // Any argument means the app's own window was launched, so the plain
++        // launch is what asks for Moonframe.
++        assert_eq!(
++            relaunch_args(&[OsString::from("--classic")], true),
++            Some(Vec::new())
++        );
++        assert_eq!(
++            relaunch_args(
++                &[OsString::from("--session"), OsString::from("default")],
++                true
++            ),
++            Some(Vec::new())
++        );
++    }
++
++    #[test]
++    fn a_build_without_moonframe_offers_no_switch() {
++        assert_eq!(relaunch_args(&[], false), None);
++        assert_eq!(relaunch_args(&[OsString::from("--classic")], false), None);
++    }
++}
+diff --git a/crates/sheprd-gpui/src/window_state.rs b/crates/sheprd-gpui/src/window_state.rs
+index e4a6356a6..40d663fe3 100644
+--- a/crates/sheprd-gpui/src/window_state.rs
++++ b/crates/sheprd-gpui/src/window_state.rs
+@@ -115,7 +115,7 @@ impl Global for WindowState {}
+ impl WindowState {
+     /// Called before starting GPUI. Fixtures never call this or install the global.
+     pub(crate) fn load() -> Self {
+-        let path = crate::preferences::state_dir().map(|dir| dir.join("window-state.json"));
++        let path = crate::preferences::state_dir().map(|dir| dir.join("window-state-pk.json"));
+         let restored = path
+             .as_ref()
+             .map_or_else(Vec::new, |path| match read(path) {
+diff --git a/docs/moonframe.md b/docs/moonframe.md
+index 14b2d8308..ffbba1166 100644
+--- a/docs/moonframe.md
++++ b/docs/moonframe.md
+@@ -48,16 +48,33 @@ Everything around the terminals is Luau in `crates/sheprd-gpui/moonframe/app`:
+ | `main.luau` | The layout: where each part goes, the rule under the worktrees, over New and Menu and the agents, that shares the left pane's height between them (kept across launches; a double click shares it evenly again), and the device picker under them |
+ | `mods/header/main.luau` | Back and Forward, while they fit the column (`navigation_in_header`); else Sheprd's title bar beside it shows them |
+ | `mods/activity/main.luau` | The activity bar, in Sheprd's own icons, with the sparkles above Settings |
+-| `mods/worktrees/main.luau` | The left pane's head and worktree rows, linked worktrees under their checkout, drawn in the sidebar layout Sheprd's config names (`layout = "orca"`, `compact`, `minimal`, ...), and the sidebar toggle in its head, or over the rail of numbered tiles while the sidebar is folded. Dragging the column's edge out of the rail opens the sidebar too |
++| `mods/worktrees/main.luau` | Project groups, projects and linked worktrees, in the configured sidebar layout (`orca`, `compact`, `minimal`, …). The sidebar toggle is available on the heading and the folded rail. Dragging the rail's edge also opens it. |
+ | `mods/actions/main.luau` | New and Menu under the worktrees: a new worktree, and the command palette |
+ | `mods/agents/main.luau` | The agents under the worktrees, in Sheprd's sort and the same layout |
+ | `mods/devices/main.luau` | The device picker at the left pane's foot, and the sheet it opens: the agents' activity, every device and the unfolded one's sessions, and Add Device |
+-| `mods/details/main.luau` | The right pane; the toggle at the end of the title bar opens it |
++| `mods/details/main.luau` | Files, Git (changes above history), and Agents. Details cycles between the right, hidden, and the left between workspaces and tabs. The last position is kept. |
+ | `mods/turns/main.luau` | A chat's turns in its left gutter, as Moonframe's revision timeline draws its chat rail: a tight stack of ticks in the gutter's middle, one per prompt, the prompt and the start of its reply on the card under the pointer, the turn being read marked, and a click back to a prompt. The shell floats it where Sheprd laid the gutter out |
+ | `mods/status/main.luau` | The status bar |
+ | `components/sheprd-*.luau` | What the worktrees and agents share: a row highlighted as the layout marks the selected one, the status dot, and the section names |
+ | `style.luau` | The hover looks, for every mod |
+ 
++Files and Git Changes use the Material Icon Theme pack installed under
++`~/.config/sheprd/material`. Files also reads `material-icons.json` for
++named folders, the root and default folders, and their open/closed variants.
++Moonframe loads those images from its cache and uses built-in icons when
++the corresponding Material asset is missing.
++
++When a local workspace opens a parent folder containing separate Git checkouts,
++**Git → Repositories** lists them with their branches and change counts. Select
++a checkout to see its changed files and recent commits. The scan skips hidden
++and common build directories and stops at each discovered checkout. With the
++terminal focused, Tab and Shift-Tab go to the program running in the pane.
++
++The status bar uses the classic controls for provider quotas, system and GPU
++load, and the keep-awake cup. Click the version to open About or Check for
++Updates. On local builds the check reads official releases without installing
++one. See the [SheprdPK changelog](pk/CHANGELOG.md) for the local build version.
++
+ The terminals, tabs, and pages stay one Rust view, placed with
+ `ui.view { name = "sheprd", id = "main", props = { region = "main" } }`.
+ The device picker at the left pane's foot is the `devices` mod, shown as
+@@ -78,10 +95,49 @@ Sheprd's main region paints around page rectangles. Sidebar, toolbar and
+ popover backgrounds remain solid. Adding a full-window background to the shell
+ hides loaded pages, even when WebKit text and page captures look correct.
+ 
++Worktree rows, collapsed tiles and both Agents lists share the Orca indicator.
++`working` is a rotating ring; `blocked`, `done`, `idle` and `unknown` are
++stationary. The marks use `app.sheprd_theme.status` and need no image files.
++The classic window's `status_icons` selector is not exposed to Moonframe.
++
++The **window edge light** follows the same focused worktree as its sidebar dot.
++Working sends a comet clockwise; blocked gives two pulses; done sends two waves;
++idle breathes quietly. No focused worktree or an unknown status leaves the window clear.
++
++In **Settings → Indicators → Edge Lighting**, pick a swatch, enter a hex color,
++or use **Auto (status)** to restore the status colors. Width is 1–12 logical
++pixels (default 5); trail length is 5–50% of the perimeter (default 16%).
++The controls save as you change them. The native renderer in
++`crates/sheprd-gpui/src/window/edge_light.rs` follows both sides of each macOS
++corner and uses square corners in fullscreen. It needs no images or polling
++provider. Use a build of this checkout: copying Luau alone cannot add native
++Settings controls to a previously installed binary.
++
++## Project groups
++
++Use **+** beside **WORKSPACES** to name a group. Drag local projects to a
++group's header to add or move them, or to **Ungrouped** to remove them.
++Membership is independent of the folders on disk. Project workspaces keep
++their own tabs, agents and linked worktrees.
++
++A group's chevron folds its project tree. The single icon in the header
++folds or unfolds all groups and linked worktrees. Click a group name to
++open or return to its own workspace, with a terminal and the usual agent
++launcher. Agents starting there get `AGENTS.md` (also imported by
++`CLAUDE.md`) pointing to the current roster of local project roots in
++`project-groups/groups.json` in Sheprd's state directory. Moving a project
++updates the roster without replacing the group's workspace.
++
++Each group folder keeps its own color when folded, reopened, or restored
++after a restart. Click the trash icon on its row, then **Remove group**.
++That only removes the grouping: projects return to the ungrouped list.
++Open workspaces, including the group's own workspace and its agents, stay
++open. No files are deleted.
++
+ ## Changing it
+ 
+ In `just run-moonframe`, saving a file reloads the window. To keep a change of
+-your own in any build, copy the file to the same path under `~/.config/sheprd`
++your own in SheprdPK, copy the file to the same path under `~/.config/sheprd-moonframe`
+ and edit the copy; deleting it brings the original back. The sparkles in the
+ activity bar, above Settings, open a window where you ask an agent to make a change, and it asks before each edit:
+ in a release it writes those copies, in `just run-moonframe` the checkout's
+@@ -93,6 +149,10 @@ copy a build carries). It loads what is
+ drawn at that moment, so a mistake in a row that only appears with an agent
+ shows in the log when one appears: `unknown key` names it.
+ 
++To check the right pane with a focused worktree, run
++`scripts/check-moonframe-details.sh /path/to/moonframe /path/to/moonframe/app`.
++It exercises the visibility controls and all three tabs without reading your profile.
++
+ ## `app.sheprd`
+ 
+ | Field | Holds |
+@@ -105,6 +165,7 @@ shows in the log when one appears: `unknown key` names it.
+ | `workspaces` | The selected device's, folded or not, in the sidebar's order: `id`, `number`, `label`, `branch`, `repo`, `repo_key`, `linked`, `child` (shown under its checkout), `focused`, `agent_status`, `ahead`, `behind`, `added`, `removed`, `dirty`, `pr`, `pr_color` (the number's color for its state) |
+ | `agents` | In Sheprd's sort: `name`, `kind` (`claude`, `codex`, ...), `status`, `state` (the status's word, when the agent's integration shows one), `title`, `pane`, `pane_name`, `workspace`, `workspace_label`, `tab`, `focused`, `unread` (a reply no one read), `drafted` (its chat holds a draft not sent) |
+ | `agent_sort` | `grouped` or `priority` |
++| `caffeine` | The native keep-awake state: `off`, `pending`, or `on` |
+ | `layout` | The configured sidebar layout's `name` and spacing: `padding`, `gap`, `row_padding`, `style_padding`, `child_indent`, `nest` (how far a device's rows step in under its header), `inset`, `spacing`, `radius`, `outline` (rounded highlights), `tree_lines`, `title_case`, `workspace_details`, `child_details`, `pr_counts` |
+ | `panels`, `panel` | The activity panels (`id`, `label`, `icon`, `count`, `unseen`) and the current one's `id`. `icon` is Sheprd's own, the file its classic bar draws, as an `app-` name (`app-sessions`) that Moonframe loads from the assets Sheprd gives it: each `icons/NAME.svg` of Sheprd's is also `icons/app-NAME.svg` there |
+ | `connected`, `status` | Whether Herdr 1's daemon answers, and the status bar's connection message, the classic window's own, or `null` while it shows none: connected without an error, or a host with no Herdr 1 whose herdr-core runs its terminals |
+@@ -147,10 +208,14 @@ Send a message with `to = "provider:sheprd"`:
+ | `{ menu = "device", endpoint = id }` | Opens a device's menu at the pointer |
+ | `{ note = id }` | Edits the note on a workspace's checkout |
+ | `{ toggle_repository = key }` | Folds or unfolds a repository's linked worktrees |
+-| `{ fold_all = true }` | Folds every repository's worktrees on every device; `false` unfolds them |
++| `{ fold_all = true }` | Folds the project groups and every repository's linked worktrees; `false` unfolds them |
+ | `{ toggle_device = id }`, `{ select_device = id }` | Folds a device's header, or selects the device |
+ | `{ toggle_agent_sort = true }` | Switches the agents between grouped and by priority |
++| `{ toggle_caffeine = true }` | Turns the native keep-awake hold on or off |
+ | `{ move_workspace = id, target = id, after = bool }` | Moves a workspace of the selected device before (or after) another, as dropping its row there does; the worktrees mod sends it when a row with `carry` is dropped on one with `accept` |
++| `{ project_group = "create", name = name }` | Creates a named local project group |
++| `{ project_group = "fold", id = id }`, `{ project_group = "open", id = id }` | Folds a group or opens its own workspace |
++| `{ project_group = "move", workspace = id, id = group }` | Assigns a local project to a group; omit `id` to ungroup it |
+ | `{ sidebar_width = true }` as a `pointer` | Resizes the sidebar from a drag of its edge (`phase`, `dx`); a double click puts back the default width. The shell draws the edge as a hairline beside the left column, its grip overhanging the main area so it never covers the lists' scrollbars. The shell takes the drag (`hover`), draws the handle as a Moonframe split does (a short pill on hover, a longer one while dragging, as on the rule over New and Menu), and sends the drag on |
+ | `{ open_build_pr = true }` | Opens the pull request a worktree build came from |
+ | `{ device_picker = true }`, `{ device_picker_dismiss = true }` | Opens the device picker or closes it, or only closes it (a click outside, Escape) |

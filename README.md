@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.11.09** · [English](README_en.md) · [Changelog](CHANGELOG.md)
+Version **2026.11.12** · [English](README_en.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK : le client [Sheprd](https://github.com/sheprd-labs/sheprd) et les profils locaux qui l'accompagnent. Le dépôt réunit les deux : le code du fork en submodule, les fichiers de configuration et les scripts à côté.
 
@@ -21,11 +21,11 @@ cd Macos_SheprdPK
 
 | Modifier ici | Chemin lu par Sheprd |
 | --- | --- |
-| `patch/sheprd/` | `~/.config/sheprd` |
+| `patch/sheprd/` | Ancien profil conservé ; non installé dans Sheprd officiel |
 | `patch/sheprd-moonframe/` | `${XDG_CONFIG_HOME:-$HOME/.config}/sheprd-moonframe` |
-| `patch/.local/config-gpui.local.toml` | `${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config-gpui.local.toml` |
+| `patch/.local/config-gpui.local.toml` | `${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config-gpui-pk.local.toml` |
 
-`./patch/link-configs.sh` installe ces liens sans écraser les fichiers existants. Si la destination existe déjà sans être le bon lien, déplacer d'abord l'original en lieu sûr. Le dernier lien n'est créé que si la configuration locale est présente. Sheprd garde ses réglages par défaut et le démon garde sa configuration à leurs emplacements habituels.
+`./patch/link-configs.sh` installe les liens PK sans écraser les fichiers existants. Il archive les anciens liens qui injectaient le profil PK dans Sheprd officiel. Les deux apps gardent des profils Moonframe, préférences, fenêtres et fichiers d'onglets distincts ; elles peuvent rester ouvertes ensemble.
 
 Le TOML local contient des identifiants et reste hors Git. Les ressources installées du Material Icon Theme (`material/icons/`, `material/png/`, `material/material-icons.json`) restent également hors Git : les recopier depuis l'installation existante pour retrouver les icônes sur une autre machine.
 
@@ -36,6 +36,8 @@ Dans le panneau droit, **Git → Repositories** permet de choisir un dépôt loc
 En bas de la fenêtre, la barre affiche les quotas disponibles des fournisseurs et les ressources détectées de la machine. La tasse fumante indique que la veille est suspendue. Clique sur le numéro de version pour afficher À propos ou rechercher des mises à jour. La build locale peut consulter les versions officielles sans les installer. Le bouton **Details** déplace le panneau à chaque clic : à droite des onglets, masqué, puis à gauche entre les workspaces et les onglets. Le choix est conservé au prochain lancement.
 
 ## Mettre à jour SheprdPK sur ce Mac
+
+Les [patches par fonctionnalité](patch/FEATURES.md) se vérifient sur la base amont avant de construire. Pour une nouvelle release, tester les patches un par un et contrôler l’interface PK avant de remplacer le bundle.
 
 Depuis `vendor/`, compiler l’app et ses compagnons :
 

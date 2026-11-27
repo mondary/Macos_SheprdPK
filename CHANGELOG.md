@@ -19,6 +19,28 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.12] - 2026-11-25
+
+### Fixed
+
+- Archive le profil UI PK de compatibilité sans l'injecter dans Sheprd officiel ; sépare les réglages et fichiers d'onglets pour permettre l'ouverture côte à côte.
+
+## [2026.11.11] - 2026-11-25
+
+### Fixed
+
+- Sépare le profil, les réglages UI et les onglets de SheprdPK de ceux de Sheprd officiel afin que les deux apps restent vanilla/custom et ouvrables côte à côte.
+
+## [2026.11.10] - 2026-11-25
+
+### Fixed
+
+- Le lancement de SheprdPK ne bascule plus vers la fenêtre officielle. Les deux clients utilisent les mêmes onglets enregistrés : il faut fermer le client officiel pour ouvrir la session dans SheprdPK. Le script vérifie l’identité du processus relancé.
+
+### Changed
+
+- Les personnalisations sont archivées en patches par fonctionnalité, rejouables sur la version amont épinglée.
+
 ## [2026.11.09] - 2026-11-25
 
 ### Changed

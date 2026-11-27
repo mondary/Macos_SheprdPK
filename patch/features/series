@@ -1,0 +1,11 @@
+01-pk-launch.patch
+02-project-groups.patch
+03-sidebar-folders-and-local-git-counts.patch
+04-changed-panel.patch
+05-project-lifecycle-and-finder.patch
+06-edge-light.patch
+07-orca-indicators.patch
+08-details-multigit-material-icons.patch
+09-details-layout-and-status-bar.patch
+10-about-and-release-check.patch
+11-shared-integration.patch

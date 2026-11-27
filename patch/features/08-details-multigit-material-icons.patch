@@ -1,0 +1,2746 @@
+diff --git a/crates/sheprd-gpui/moonframe/app/components/sheprd-repository-picker.luau b/crates/sheprd-gpui/moonframe/app/components/sheprd-repository-picker.luau
+new file mode 100644
+index 000000000..d92538557
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/app/components/sheprd-repository-picker.luau
+@@ -0,0 +1,31 @@
++return component {
++	title = "Repository picker",
++	props = { repos = "Checkout summaries", selected = "Selected checkout path", limited = "Scan limit reached", scope = "Project folder" },
++	example = { repos = { { path = "/project/web", name = "web", branch = "main" } }, scope = "/project" },
++	build = function(props)
++		local rows = {}
++		for _, repo in (props and props.repos) or {} do
++			table.insert(rows, ui.row {
++				class = if repo.path == props.selected then "details-tab details-tab-selected" else "details-tab",
++				align = "center", gap = "small", shrink = false,
++				msg = { select_repository = repo.path, git_scope = props.scope },
++				tooltip = repo.path,
++				ui.icon { name = "git-branch", size = "small" },
++				ui.column {
++					grow = true, gap = "none",
++					ui.text { repo.name, truncate = true },
++					ui.text { repo.branch, truncate = true, tone = "muted", size = "small" },
++				},
++				if repo.error then ui.badge { "Unavailable" }
++					elseif repo.dirty then ui.badge { tostring(repo.count) }
++					else ui.text { "Clean", tone = "muted", size = "small" },
++			})
++		end
++		return ui.column {
++			shrink = false, padding = "small", gap = "small",
++			ui.text { "Repositories", weight = "semibold" },
++			ui.column { height = math.min(#rows, 3) * 44, scroll = true, gap = "none", table.unpack(rows) },
++			if props and props.limited then ui.text { "Repository scan limit reached", tone = "muted", size = "small" } else false,
++		}
++	end,
++}
+diff --git a/crates/sheprd-gpui/moonframe/app/mods/details/main.luau b/crates/sheprd-gpui/moonframe/app/mods/details/main.luau
+index 54678cf29..5c9cd35fa 100644
+--- a/crates/sheprd-gpui/moonframe/app/mods/details/main.luau
++++ b/crates/sheprd-gpui/moonframe/app/mods/details/main.luau
+@@ -1,15 +1,422 @@
+--- The right pane: the focused worktree and the agents in it. Open it from
+--- Details in the status bar.
++-- The right pane: the focused worktree, its uncommitted changes as a list of
++-- files (each with its Material Icon Theme icon and its own ±), its agents,
++-- and its commits as a graph. Each block sits in a pane whose divider drags,
++-- and the project's icon closes the column.
++local commit_graph = use "commit-graph"
++local status_dot = use "sheprd-status-dot"
++
++-- Each level of the Files tree steps in, and each row is this tall.
++local INDENT = 12
++local ROW_HEIGHT = 24
++
++-- The folders this pane's Files tab has open, one path per line, so the
++-- files provider lists them.
++local function files_open_message(state: any)
++	local paths = {}
++	for path in state.files_open do
++		table.insert(paths, path)
++	end
++	table.sort(paths)
++	return { open = table.concat(paths, "\n"), owner = "details" }
++end
++
++-- One of the details column's tabs, without the built-in tab strip: the
++-- column is narrow and the strip is only three fixed tabs.
++local function tab_button(state: any, id: string, label: string, icon: string)
++	local classes = { "details-tab" }
++	if state.tab == id then
++		table.insert(classes, "details-tab-selected")
++	end
++	return ui.row {
++		class = classes,
++		align = "center",
++		gap = "small",
++		msg = { select = id },
++		ui.icon { name = icon, size = "small" },
++		ui.text { label },
++	}
++end
++
++-- Material Icon Theme's file icons, as the PNGs the material provider
++-- keeps in the image cache. `material_icon` names one for a path.
++local MATERIAL_EXT = {
++	["adoc"] = "asciidoc.png",
++	["asm"] = "assembly.png",
++	["astro"] = "astro.png",
++	["bak"] = "database.png",
++	["bash"] = "console.png",
++	["bib"] = "bibliography.png",
++	["c"] = "c.png",
++	["cc"] = "cpp.png",
++	["cfg"] = "settings.png",
++	["cjs"] = "javascript.png",
++	["clj"] = "clojure.png",
++	["cljs"] = "clojure.png",
++	["conf"] = "settings.png",
++	["cpp"] = "cpp.png",
++	["cr"] = "crystal.png",
++	["cs"] = "csharp.png",
++	["css"] = "css.png",
++	["csv"] = "table.png",
++	["cxx"] = "cpp.png",
++	["dart"] = "dart.png",
++	["diff"] = "diff.png",
++	["dmg"] = "disc.png",
++	["env"] = "tune.png",
++	["eot"] = "font.png",
++	["erl"] = "erlang.png",
++	["ex"] = "elixir.png",
++	["exs"] = "elixir.png",
++	["fish"] = "console.png",
++	["fs"] = "fsharp.png",
++	["fsx"] = "fsharp.png",
++	["gif"] = "image.png",
++	["go"] = "go.png",
++	["gql"] = "graphql.png",
++	["gradle"] = "gradle.png",
++	["graphql"] = "graphql.png",
++	["gz"] = "zip.png",
++	["h"] = "h.png",
++	["hpp"] = "hpp.png",
++	["hs"] = "haskell.png",
++	["htm"] = "html.png",
++	["html"] = "html.png",
++	["icns"] = "image.png",
++	["ico"] = "image.png",
++	["ini"] = "settings.png",
++	["ipynb"] = "jupyter.png",
++	["java"] = "java.png",
++	["jl"] = "julia.png",
++	["jpeg"] = "image.png",
++	["jpg"] = "image.png",
++	["js"] = "javascript.png",
++	["json"] = "json.png",
++	["jsonc"] = "json.png",
++	["jsx"] = "react.png",
++	["kt"] = "kotlin.png",
++	["kts"] = "kotlin.png",
++	["less"] = "less.png",
++	["lock"] = "lock.png",
++	["log"] = "log.png",
++	["lua"] = "lua.png",
++	["luau"] = "luau.png",
++	["m"] = "objective-c.png",
++	["md"] = "markdown.png",
++	["mdx"] = "mdx.png",
++	["mjs"] = "javascript.png",
++	["mm"] = "objective-cpp.png",
++	["mov"] = "video.png",
++	["mp3"] = "audio.png",
++	["mp4"] = "video.png",
++	["nim"] = "nim.png",
++	["otf"] = "font.png",
++	["patch"] = "git.png",
++	["pdf"] = "pdf.png",
++	["php"] = "php.png",
++	["pl"] = "prolog.png",
++	["plist"] = "xml.png",
++	["png"] = "image.png",
++	["prisma"] = "prisma.png",
++	["properties"] = "settings.png",
++	["proto"] = "proto.png",
++	["ps1"] = "powershell.png",
++	["py"] = "python.png",
++	["r"] = "r.png",
++	["rb"] = "ruby.png",
++	["rmd"] = "r.png",
++	["rs"] = "rust.png",
++	["rst"] = "markdown.png",
++	["s"] = "assembly.png",
++	["sass"] = "sass.png",
++	["scala"] = "scala.png",
++	["scss"] = "sass.png",
++	["sh"] = "console.png",
++	["sol"] = "solidity.png",
++	["sql"] = "database.png",
++	["storyboard"] = "xml.png",
++	["svelte"] = "svelte.png",
++	["svg"] = "svg.png",
++	["swift"] = "swift.png",
++	["tar"] = "zip.png",
++	["tex"] = "tex.png",
++	["toml"] = "toml.png",
++	["ts"] = "typescript.png",
++	["tsv"] = "table.png",
++	["tsx"] = "react_ts.png",
++	["ttf"] = "font.png",
++	["txt"] = "document.png",
++	["v"] = "vlang.png",
++	["vb"] = "visualstudio.png",
++	["vue"] = "vue.png",
++	["wasm"] = "webassembly.png",
++	["wav"] = "audio.png",
++	["webp"] = "image.png",
++	["woff"] = "font.png",
++	["woff2"] = "font.png",
++	["xib"] = "xml.png",
++	["xml"] = "xml.png",
++	["yaml"] = "yaml.png",
++	["yml"] = "yaml.png",
++	["zig"] = "zig.png",
++	["zip"] = "zip.png",
++	["zsh"] = "console.png",
++}
++
++local MATERIAL_FILES = {
++	[".editorconfig"] = "editorconfig.png",
++	[".env.local"] = "tune.png",
++	[".eslintrc"] = "eslint.png",
++	[".gitattributes"] = "git.png",
++	[".gitignore"] = "git.png",
++	[".gitmodules"] = "git.png",
++	[".markdownlint.json"] = "markdownlint.png",
++	[".npmrc"] = "npm.png",
++	[".nvmrc"] = "nodejs.png",
++	[".prettierrc"] = "prettier.png",
++	[".swiftformat"] = "swift.png",
++	["agents.md"] = "agent.png",
++	["changelog.md"] = "changelog.png",
++	["docker-compose.yml"] = "docker.png",
++	["dockerfile"] = "docker.png",
++	["gemfile"] = "gemfile.png",
++	["go.mod"] = "go-mod.png",
++	["go.sum"] = "go-mod.png",
++	["jsconfig.json"] = "jsconfig.png",
++	["justfile"] = "just.png",
++	["license"] = "license.png",
++	["license.md"] = "license.png",
++	["makefile"] = "makefile.png",
++	["next.config.js"] = "next.png",
++	["package-lock.json"] = "nodejs.png",
++	["package.json"] = "nodejs.png",
++	["pnpm-lock.yaml"] = "pnpm.png",
++	["podfile"] = "ruby.png",
++	["postcss.config.js"] = "postcss.png",
++	["pyproject.toml"] = "python-misc.png",
++	["readme"] = "readme.png",
++	["readme.md"] = "readme.png",
++	["requirements.txt"] = "python-misc.png",
++	["rollup.config.js"] = "rollup.png",
++	["tailwind.config.js"] = "tailwindcss.png",
++	["tsconfig.json"] = "tsconfig.png",
++	["vite.config.ts"] = "vite.png",
++	["webpack.config.js"] = "webpack.png",
++	["yarn.lock"] = "yarn.png",
++}
++
++local function material_icon(path: string, material: any): string?
++	if not material then
++		return nil
++	end
++	local lower = string.lower(path)
++	local base = string.match(lower, "([^/]+)$") or lower
++	local icon = MATERIAL_FILES[base]
++	if not icon then
++		local ext = string.match(base, "%.([^.]+)$")
++		icon = ext and MATERIAL_EXT[ext] or nil
++	end
++	return if icon and material.icons[icon] then `{material.dir}/{icon}` else nil
++end
++
++-- A nil name draws the project root; other names use the theme's aliases.
++local function material_folder_icon(name: string?, open: boolean, material: any): string?
++	local folders = material and material.folders
++	if not folders then
++		return nil
++	end
++	local index = if open then 2 else 1
++	local pair = if name then folders.styles[folders.names[string.lower(name)]] else folders.root
++	local icon = (pair and pair[index]) or folders.default[index]
++	return if icon then `{material.dir}/{icon}` else nil
++end
++
++local function material_image(src: string?)
++	return if src then ui.image { src = src, fit = "contain", width = 16, height = 16 } else false
++end
++
++-- The checkout's entry in `app.gitcounts`: by the repository key first, then
++-- by its folder label, as the title bar's `git_pending` does. A linked
++-- worktree's key can differ from the key the provider published.
++local function counts_for(focused: any, root: string?, gitcounts: any): any
++	local all = gitcounts and gitcounts.counts
++	if type(all) ~= "table" then
++		return nil
++	end
++	local best, icon
++	local function consider(value: any)
++		if type(value) ~= "table" then
++			return
++		end
++		if best == nil then
++			best = value
++		end
++		-- The watched checkout carries the changed files; an alias of the
++		-- same repository may not. Prefer the entry that has them.
++		if type(value.changes) == "table" and #value.changes > 0 then
++			best = value
++		end
++		if icon == nil and type(value.icon) == "string" then
++			icon = value.icon
++		end
++	end
++	if root then
++		consider(all[root])
++	end
++	if type(focused.label) == "string" then
++		for key, value in all do
++			if type(key) == "string" and string.match(key, "([^/]+)$") == focused.label then
++				consider(value)
++			end
++		end
++	end
++	if best == nil then
++		return nil
++	end
++	if best.icon == nil and icon ~= nil then
++		local merged = {}
++		for key, value in best do
++			merged[key] = value
++		end
++		merged.icon = icon
++		return merged
++	end
++	return best
++end
++
++local function status_color(status: string, theme: any): string
++	if status == "??" then
++		return theme.accent or theme.muted
++	elseif string.find(status, "D", 1, true) then
++		return theme.danger
++	elseif string.find(status, "A", 1, true) then
++		return theme.success
++	elseif string.find(status, "R", 1, true) then
++		return theme.warning
++	end
++	return theme.warning
++end
++
++local repository_picker = use "sheprd-repository-picker"
++
++local function repository_request(state)
++	return { to = "provider:repositories", msg = { git_scope = state.git_scope or "", repository = state.repository } }
++end
++
+ return mod {
++	-- The focused worktree's repository (sheprd), what gitcounts reads for it
++	-- (its uncommitted lines, changed files and icon), and its commit graph.
++	subscribe = { "provider/sheprd", "provider/gitcounts", "provider/gitgraph", "provider/files", "provider/material", "provider/repositories" },
++
++	styles = {
++		[".details-tab"] = { padding = { 5, 10 }, radius = 6, color = "muted-foreground" },
++		[".details-tab:hover"] = { background = "list-hover", color = "foreground" },
++		[".details-tab-selected"] = { background = "accent/15", color = "foreground" },
++		[".details-file-row"] = { padding = { 2, 6 }, radius = 4, gap = 4 },
++		[".details-file-row:hover"] = { background = "list-hover" },
++		[".details-file-selected"] = { background = "accent/15" },
++		[".details-file-ignored"] = { opacity = 0.5 },
++		[".details-file-root"] = { padding = { 4, 6 }, radius = 4, gap = 4 },
++		[".details-file-root:hover"] = { background = "list-hover" },
++	},
++
+ 	init = function(previous)
+-		return previous or {}
++		local state = previous or {}
++		if type(state.root) ~= "string" then
++			state.root = nil
++		end
++		state.tab = state.tab or "git"
++		state.files_open = if type(state.files_open) == "table" then state.files_open else {}
++		state.files_collapsed = state.files_collapsed == true
++		if type(state.files_selected) ~= "string" then
++			state.files_selected = nil
++		end
++		-- The providers follow the window's selected workspace themselves;
++		-- this state only remembers what the pane last showed. Tell them
++		-- again after a reload, when they have just restarted and forgotten
++		-- which checkout to read the changed files of.
++		local sends = {}
++		if type(state.git_scope) == "string" then table.insert(sends, repository_request(state)) end
++		if type(state.workspace) == "string" and type(state.label) == "string" then
++			table.insert(sends, { to = "provider:gitcounts", msg = { workspace = state.workspace, label = state.label } })
++			table.insert(sends, { to = "provider:gitgraph", msg = { workspace = state.workspace, label = state.label } })
++		end
++		-- Folders the Files tab had open before a reload are listed again.
++		if next(state.files_open) then
++			table.insert(sends, { to = "provider:files", msg = files_open_message(state) })
++		end
++		if #sends > 0 then
++			return state, sends
++		end
++		return state
+ 	end,
+ 
+-	update = function() end,
++	update = function(state, msg)
++		if type(msg) ~= "table" then
++			return
++		end
++		-- The Files / Git / Agents strip and the Files tree.
++		if msg.select then
++			state.tab = msg.select
++			return
++		elseif type(msg.select_repository) == "string" and msg.git_scope == state.git_scope then
++			state.repository = msg.select_repository
++			return state, { repository_request(state) }
++		elseif msg.toggle_file then
++			state.files_open[msg.toggle_file] = if state.files_open[msg.toggle_file] then nil else true
++			return state, { { to = "provider:files", msg = files_open_message(state) } }
++		elseif msg.collapse_files ~= nil then
++			state.files_collapsed = not state.files_collapsed
++			return
++		elseif msg.open_file then
++			state.files_selected = msg.open_file
++			return state, {
++				{ to = "editor", msg = { open = msg.open_file, root = msg.root } },
++				{ to = "inspector", msg = { select = msg.open_file } },
++			}
++		end
++		if msg.topic ~= "provider/sheprd" then
++			return
++		end
++		if type(msg.value) ~= "table" then
++			return
++		end
++		local focused
++		for _, workspace in msg.value.workspaces or {} do
++			if type(workspace) == "table" and workspace.focused then
++				focused = workspace
++			end
++		end
++		if not focused or type(focused.id) ~= "string" then
++			return
++		end
++		-- The checkout behind the workspace, for this frame's counts.
++		if type(focused.repo_key) == "string" then
++			state.root = string.match(focused.repo_key, "^(.*)/%.git$") or focused.repo_key
++		end
++		-- Tell the counts provider on every publish, not only when the
++		-- workspace changes: another mod can name a different checkout in
++		-- between, and the details pane would otherwise keep a stale entry.
++		state.workspace = focused.id
++		state.label = focused.label
++		local sends = {
++			{ to = "provider:gitcounts", msg = { workspace = focused.id, label = focused.label } },
++		}
++		local scope = focused.local_cwd
++		if state.git_scope ~= scope then
++			state.git_scope = scope
++			state.repository = nil
++			table.insert(sends, repository_request(state))
++		end
++		if not scope then
++			table.insert(sends, { to = "provider:gitgraph", msg = { workspace = focused.id, label = focused.label } })
++		end
++		return state, sends
++	end,
+ 
+-	view = function(_, app)
++	view = function(state, app)
+ 		local sheprd = app.sheprd or { workspaces = {}, agents = {} }
+ 		local theme = app.sheprd_theme or {}
++		local material = app.material
+ 		local focused
+ 		for _, workspace in sheprd.workspaces do
+ 			if workspace.focused then
+@@ -17,43 +424,421 @@ return mod {
+ 			end
+ 		end
+ 		if not focused then
+-			return ui.column { class = "sheprd-right", grow = true, padding = "normal", ui.text { "No worktree in focus", tone = "muted" } }
++			return ui.column {
++				class = "sheprd-right",
++				grow = true,
++				padding = "normal",
++				ui.text { "No worktree in focus", tone = "muted" },
++			}
++		end
++		-- The checkout behind the focused worktree, whose uncommitted lines,
++		-- changed files and icon the gitcounts provider reads.
++		local root = nil
++		if type(focused.repo_key) == "string" then
++			root = string.match(focused.repo_key, "^(.*)/%.git$") or focused.repo_key
++		end
++		-- A folder opened as plain workspaces has no repository key; the
++		-- files provider names the checkout the focused workspace is on.
++		if not root then
++			local files = app.files
++			if files and files.available and type(files.path) == "string" then
++				root = files.path
++			end
++		end
++		local local_counts = counts_for(focused, root, app.gitcounts)
++		-- The counts provider probes every couple of seconds; the sidebar's
++		-- dirty bit refreshes more slowly, so prefer the fresher one.
++		local changes = (local_counts and local_counts.changes) or {}
++		local is_dirty = (local_counts and local_counts.dirty) or focused.dirty or #changes > 0
++		local graph = app.gitgraph
++		local commits = graph and graph.commits or {}
++		local github = graph and type(graph.github) == "string" and graph.github ~= "" and graph.github or nil
++		local scope = focused.local_cwd
++		local repositories = app.repositories
++		local scoped = scope and repositories and repositories.scope == scope and repositories or nil
++		local selected = scoped and scoped.selected or nil
++		local repo_pending = not scoped
++		-- The requested selection can disappear after a rescan. In that case
++		-- accept the provider's fallback, but never display the old selection
++		-- while the new one is still present in the list.
++		if scoped and state.repository and (not selected or selected.path ~= state.repository) then
++			for _, repo in scoped.repos do
++				if repo.path == state.repository then repo_pending = true end
++			end
+ 		end
+-		local rows = {}
++		local branch = focused.branch
++		local reveal = root
++		local reviewable = not scope or type(focused.repo_key) == "string" or type(focused.branch) == "string"
++		local totals = local_counts
++		if scope then
++			if repo_pending then selected = nil end
++			changes = selected and selected.changes or {}
++			is_dirty = selected and selected.dirty or false
++			branch = selected and selected.branch or nil
++			reveal = selected and selected.path or nil
++			reviewable = reviewable and scoped ~= nil and #scoped.repos == 1
++			totals = selected
++			graph = selected
++			commits = graph and graph.commits or {}
++			github = graph and graph.github ~= "" and graph.github or nil
++		end
++
++		local agent_rows = {}
+ 		for _, agent in sheprd.agents do
+ 			-- Agents come from every listed device; the focused worktree is the
+ 			-- selected device's, and another may use the same workspace id.
+ 			if agent.workspace == focused.id and agent.endpoint == focused.endpoint then
+-				table.insert(rows, ui.row {
++				table.insert(agent_rows, ui.row {
+ 					class = "details-agent",
+ 					align = "center",
+ 					gap = "small",
+ 					msg = { focus_pane = agent.pane, endpoint = agent.endpoint },
+ 					to = "provider:sheprd",
++					status_dot { status = agent.status, theme = theme },
+ 					ui.text { agent.name or "agent", truncate = true },
+ 					ui.spacer(),
+ 					ui.badge { agent.status },
+ 				})
+ 			end
+ 		end
+-		return ui.column {
+-			class = "sheprd-right",
++
++		-- One row per changed file: its Material icon, its status letter, its
++		-- path, and the lines it adds and removes. Clicking reviews them.
++		local change_rows = {}
++		for _, change in changes do
++			local icon = material_icon(change.path, material)
++			table.insert(change_rows, ui.row {
++				class = "details-change-row",
++				align = "center",
++				gap = "small",
++				style = { padding = { x = 8 }, height = 24 },
++				msg = if reviewable then { command = "review_changes" } else nil,
++				to = if reviewable then "provider:sheprd" else nil,
++				tooltip = change.path,
++				material_image(icon) or ui.icon { name = "file", size = "small", style = { color = theme.muted } },
++				ui.text {
++					change.status,
++					size = "small",
++					style = { color = status_color(change.status, theme) },
++				},
++				ui.text {
++					change.path,
++					truncate = true,
++					style = { color = theme.foreground },
++				},
++				ui.spacer(),
++				if change.added and change.added ~= "0"
++					then ui.text { `+{change.added}`, size = "small", style = { color = theme.added or theme.success } }
++					else false,
++				if change.removed and change.removed ~= "0"
++					then ui.text { `-{change.removed}`, size = "small", style = { color = theme.removed or theme.danger } }
++					else false,
++			})
++		end
++
++		local changes_pane = ui.column {
++			class = "details-changes-pane",
++			grow = true,
++			gap = "none",
++			style = { background = theme.sidebar },
++			ui.row {
++				class = "details-changes-head",
++				align = "center",
++				style = { padding = { x = 8, y = 4 } },
++				ui.text { "Changes", weight = "semibold" },
++				if #changes > 0
++					then ui.text { `{#changes}`, size = "small", tone = "muted" }
++					else false,
++				ui.spacer(),
++				if reveal then ui.row {
++					class = "details-reveal",
++					align = "center",
++					gap = "small",
++					msg = { reveal = reveal },
++					to = "provider:files",
++					tooltip = "Reveal in Finder",
++					ui.icon { name = "folder-open", size = "small", style = { color = theme.muted } },
++					ui.text { "Reveal", size = "small", tone = "muted" },
++				} else false,
++			},
++			-- The branch sits with the changes, at the top of the tab, as the
++			-- classic details column shows it.
++			ui.row {
++				class = "details-branch-row",
++				align = "center",
++				gap = "small",
++				style = { padding = { x = 8 }, height = 22 },
++				ui.text {
++					if type(branch) == "string" and branch ~= "" then branch else "No branch",
++					size = "small",
++					tone = "muted",
++					truncate = true,
++				},
++				ui.spacer(),
++				if totals and (totals.added or 0) > 0
++					then ui.text { `+{totals.added}`, size = "small", style = { color = theme.added or theme.success } }
++					else false,
++				if totals and (totals.removed or 0) > 0
++					then ui.text { `-{totals.removed}`, size = "small", style = { color = theme.removed or theme.danger } }
++					else false,
++				if is_dirty then ui.badge { "uncommitted" } else false,
++			},
++			if #change_rows == 0
++				then ui.text {
++					if selected and selected.error then "Could not read changes"
++						elseif is_dirty then "Reading the changes…" else "No uncommitted changes",
++					tone = "muted",
++					style = { padding = { x = 8, y = 6 } },
++				}
++				else ui.column {
++					class = "details-change-list",
++					grow = true,
++					scroll = true,
++					gap = "none",
++					table.unpack(change_rows),
++				},
++		}
++
++		local history = ui.column {
++			class = "details-history-pane",
++			grow = true,
++			gap = "small",
++			padding = "normal",
++			style = { background = theme.sidebar },
++			ui.row {
++				class = "details-history-head",
++				align = "center",
++				ui.text { "History", weight = "semibold" },
++				ui.spacer(),
++				if github then ui.row {
++					class = "details-github",
++					align = "center",
++					gap = "small",
++					msg = github,
++					to = "app:open",
++					tooltip = "View on GitHub",
++					ui.icon { name = "brand-github", size = "small", style = { color = theme.muted } },
++					ui.text { "GitHub", size = "small", tone = "muted" },
++				} else false,
++				if #commits > 0
++					then ui.text { `{#commits}`, size = "small", tone = "muted" }
++					else false,
++			},
++			if #commits > 0 then ui.column {
++				class = "details-history",
++				grow = true,
++				scroll = true,
++				commit_graph { commits = commits, compact = true, row_height = 22 },
++			} elseif graph and graph.repository == false then ui.text {
++				"No repository",
++				tone = "muted",
++			} else ui.text {
++				if selected then "No commits" else "Reading commits…",
++				tone = "muted",
++			},
++		}
++
++		-- The Files tab: the same provider the Explorer tab reads, in the
++		-- details column. Folders the tab opens are listed by the provider.
++		local files = app.files
++		local files_pane
++		if not files then
++			files_pane = ui.column {
++				class = "details-files-pane",
++				grow = true,
++				padding = "normal",
++				ui.text { "Loading files…", tone = "muted" },
++			}
++		elseif not files.available then
++			files_pane = ui.column {
++				class = "details-files-pane",
++				grow = true,
++				padding = "normal",
++				ui.text { files.reason or "No files to show.", tone = "muted" },
++			}
++		else
++			local lines = {}
++			local function add(dir: string, depth: number)
++				local entries = files.dirs and files.dirs[dir]
++				if not entries then
++					table.insert(lines, { path = dir, depth = depth })
++					return
++				end
++				for _, entry in entries do
++					local path = if dir == "" then entry.name else `{dir}/{entry.name}`
++					local open = entry.dir and state.files_open[path] or false
++					table.insert(lines, { path = path, depth = depth, entry = entry, open = open })
++					if open then
++						add(path, depth + 1)
++					end
++				end
++			end
++			local function file_line(at: any)
++				if not at.entry then
++					return ui.row {
++						class = "details-file-row",
++						ui.row { width = INDENT * at.depth + 16 },
++						ui.text { "…", tone = "muted", size = "small" },
++					}
++				end
++				local classes = { "details-file-row" }
++				if at.path == state.files_selected then
++					table.insert(classes, "details-file-selected")
++				end
++				if at.entry.ignored then
++					table.insert(classes, "details-file-ignored")
++				end
++				local lead, image, fallback
++				if at.entry.dir then
++					image = material_folder_icon(at.entry.name, at.open, material)
++					fallback = if at.open then "folder-open" else "folder"
++					lead = ui.icon { name = if at.open then "chevron-down" else "chevron-right", size = "small" }
++				else
++					image = material_icon(at.path, material)
++					fallback = "file-text"
++					lead = ui.row { width = 14 }
++				end
++				return ui.row {
++					class = classes,
++					align = "center",
++					msg = if at.entry.dir
++						then { toggle_file = at.path }
++						else { open_file = at.path, root = files.path },
++					ui.row { width = INDENT * at.depth },
++					lead,
++					material_image(image) or ui.icon { name = fallback, size = "small" },
++					ui.text { at.entry.name, truncate = true },
++				}
++			end
++			local root_row = ui.row {
++				class = "details-file-root",
++				align = "center",
++				msg = { collapse_files = true },
++				ui.icon {
++					name = if state.files_collapsed then "chevron-right" else "chevron-down",
++					size = "small",
++				},
++				material_image(material_folder_icon(nil, not state.files_collapsed, material)),
++				ui.text { string.upper(files.root or "Files"), weight = "bold", size = "small" },
++			}
++			if state.files_collapsed then
++				files_pane = ui.column {
++					class = "details-files-pane",
++					grow = true,
++					gap = "none",
++					padding = "small",
++					root_row,
++				}
++			else
++				add("", 0)
++				files_pane = ui.column {
++					class = "details-files-pane",
++					grow = true,
++					gap = "none",
++					padding = "small",
++					root_row,
++					ui.list {
++						id = "details-files",
++						grow = true,
++						count = #lines,
++						row_height = ROW_HEIGHT,
++						row = function(index)
++							return file_line(lines[index])
++						end,
++					},
++				}
++			end
++		end
++
++		local agents_pane = ui.column {
++			class = "details-agents-pane",
+ 			grow = true,
+-			gap = "normal",
++			gap = "small",
+ 			padding = "normal",
+ 			style = { background = theme.sidebar },
+-			ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true },
+-			ui.text { focused.branch or "No branch", class = "details-branch", tone = "muted", truncate = true },
+ 			ui.row {
+-				class = "details-counts",
++				class = "details-agents-head",
++				align = "center",
++				ui.text { "Agents", weight = "semibold" },
++				ui.spacer(),
++				ui.text { tostring(#agent_rows), size = "small", tone = "muted" },
++			},
++			if #agent_rows > 0
++				then ui.column { grow = true, scroll = true, gap = "small", table.unpack(agent_rows) }
++				else ui.text { "None here", tone = "muted" },
++		}
++
++		local git_pane = ui.column {
++			class = "details-git-pane",
++			grow = true,
++			gap = "none",
++			if scoped and (#scoped.repos > 1 or scoped.limited) then repository_picker {
++				repos = scoped.repos, selected = selected and selected.path, limited = scoped.limited, scope = scope,
++			} else false,
++			if scope and not selected then ui.text {
++				if repo_pending then "Reading repositories…" else "No Git repository in this folder",
++				tone = "muted", style = { padding = { x = 8, y = 6 } },
++			} else ui.vsplit {
++				id = "details-git-split",
++				ui.pane {
++					class = "details-changes-split",
++					changes_pane,
++				},
++				ui.pane {
++					class = "details-history-split",
++					size = 220,
++					min = 100,
++					max = 480,
++					fixed = true,
++					history,
++				},
++			},
++		}
++
++		local active = if state.tab == "files"
++			then files_pane
++			elseif state.tab == "agents" then agents_pane
++			else git_pane
++
++		return ui.column {
++			class = "details-column",
++			grow = true,
++			gap = "none",
++			style = { background = theme.sidebar },
++			ui.row {
++				class = "details-tabs-bar",
++				shrink = false,
+ 				gap = "small",
+-				ui.badge { `↑{focused.ahead}` },
+-				ui.badge { `↓{focused.behind}` },
+-				if focused.pr then ui.badge { focused.pr } else false,
++				style = { background = theme.sidebar, padding = { x = 6, y = 4 } },
++				tab_button(state, "files", "Files", "folder"),
++				tab_button(state, "git", "Git", "git-branch"),
++				tab_button(state, "agents", "Agents", "sparkles"),
++			},
++			ui.column {
++				class = "details-tab-body",
++				grow = true,
++				gap = "none",
++				active,
+ 			},
+-			ui.divider(),
+-			ui.text { "Agents", weight = "semibold" },
+-			if #rows > 0 then ui.column { gap = "small", table.unpack(rows) } else ui.text { "None here", tone = "muted" },
++			-- The project's own icon, at the column's foot, when it has one.
++			-- The row paints the theme's sidebar behind the image, so the
++			-- letterbox around a non-square icon is not black.
++			if local_counts and local_counts.icon
++				then ui.row {
++					class = "details-icon",
++					justify = "center",
++					align = "center",
++					shrink = false,
++					style = { background = theme.sidebar, padding = { x = 12, y = 8 } },
++					ui.image {
++						src = local_counts.icon,
++						fit = "contain",
++						width = 276,
++						height = 96,
++						class = "details-icon-image",
++					},
++				}
++				else false,
+ 		}
+ 	end,
+ }
+diff --git a/crates/sheprd-gpui/moonframe/app/mods/explorer/main.luau b/crates/sheprd-gpui/moonframe/app/mods/explorer/main.luau
+new file mode 100644
+index 000000000..f0790c99f
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/app/mods/explorer/main.luau
+@@ -0,0 +1,238 @@
++-- The project's files as a tree in the left sidebar, as in an editor:
++-- folders first, chevrons and folder icons, file icons by type, and
++-- git-ignored entries dimmed. The `files` provider lists the root and each
++-- open folder; opening one tells it which to list. Choosing a file tells the
++-- editor and the inspector, by returning sends from `update`.
++
++-- Sober marks: one folder glyph and one file glyph, in the theme's muted
++-- colour, as Sheprd's own lists draw them.
++-- Pixels each level of the tree steps in.
++local INDENT = 12
++-- Each row's height: the tree is a `ui.list`, which builds only the rows
++-- that show, so a large project costs what a screenful does.
++local ROW_HEIGHT = 24
++
++type State = {
++	-- Open folders, by path from the root.
++	open: { [string]: boolean? },
++	-- The root folded away.
++	collapsed: boolean,
++	-- The chosen file, by path.
++	selected: string?,
++}
++
++-- Opens the project's folder in Finder, as the Changes pane's Reveal does.
++local function reveal(root: string?)
++	if not root then
++		return nil
++	end
++	return ui.row {
++		class = "tree-reveal",
++		align = "center",
++		gap = "small",
++		msg = { reveal = root },
++		to = "provider:files",
++		tooltip = "Reveal in Finder",
++		ui.icon { name = "folder-open", size = "small", class = "tree-reveal-icon" },
++		ui.text { "Reveal", size = "small", tone = "muted" },
++	}
++end
++
++-- The explorer's box: a panel in the sidebar; in a tab, which frames it
++-- already (`props.framed`), a bare column, so no second border. The list
++-- in it scrolls itself.
++local function frame(props: any, children: { any }, root: string?)
++	local action = reveal(root)
++	if props and props.framed then
++		return ui.column {
++			grow = true,
++			gap = "none",
++			padding = "small",
++			if action then ui.row { class = "tree-head", justify = "end", action } else false,
++			table.unpack(children),
++		}
++	end
++	return ui.panel {
++		title = "Explorer",
++		grow = true,
++		gap = "none",
++		padding = "small",
++		actions = if action then { action } else nil,
++		table.unpack(children),
++	}
++end
++
++-- One line of the tree, as data: a file or folder at a depth, or a folder
++-- the provider has not listed yet.
++type Line = {
++	path: string,
++	depth: number,
++	entry: any?,
++	open: boolean?,
++}
++
++-- Draws one line of the tree.
++local function line(state: State, at: Line, root: string)
++	local entry = at.entry
++	if not entry then
++		return ui.row {
++			class = "tree-row",
++			ui.row { width = INDENT * at.depth + 16 },
++			ui.text { "…", tone = "muted", size = "small" },
++		}
++	end
++	local icon, lead
++	if entry.dir then
++		icon = ui.icon { name = if at.open then "folder-open" else "folder", size = "small", class = "tree-folder" }
++		lead = ui.icon {
++			name = if at.open then "chevron-down" else "chevron-right",
++			class = "tree-chevron",
++			size = "small",
++		}
++	else
++		icon = ui.icon { name = "file-text", size = "small", class = "tree-file" }
++		-- Where a folder's chevron goes, so names line up.
++		lead = ui.row { width = 14 }
++	end
++	local classes = { "tree-row" }
++	if at.path == state.selected then
++		table.insert(classes, "tree-selected")
++	end
++	if entry.ignored then
++		table.insert(classes, "tree-ignored")
++	end
++	return ui.row {
++		class = classes,
++		align = "center",
++		msg = if entry.dir then { toggle = at.path } else { open = at.path, root = root },
++		ui.row { width = INDENT * at.depth },
++		lead,
++		icon,
++		ui.text { entry.name, truncate = true },
++	}
++end
++
++-- Tells the provider which folders this explorer has open, one path per
++-- line. Each explorer (the sidebar's, each tab's) sends its own `owner`, so
++-- the provider lists what any of them has open.
++local function list_open(state: State, props: any): { any }
++	local paths = {}
++	for path in state.open do
++		table.insert(paths, path)
++	end
++	table.sort(paths)
++	local owner = props and props.id or ""
++	return { { to = "provider:files", msg = { open = table.concat(paths, "\n"), owner = owner } } }
++end
++
++return mod {
++	region = "left",
++	title = "Explorer",
++	-- Offered by tab bars' + menu: each tab is an explorer of its own.
++	tab = { title = "Files", icon = "folder" },
++
++	styles = {
++		[".tree-row"] = { padding = { 2, 6 }, radius = 4, gap = 4 },
++		[".tree-row:hover"] = { background = "list-hover" },
++		[".tree-selected"] = { background = "accent/15" },
++		[".tree-selected:hover"] = { background = "accent/20" },
++		[".tree-ignored"] = { opacity = 0.5 },
++		[".tree-root"] = { padding = { 4, 6 }, radius = 4, gap = 4 },
++		[".tree-root:hover"] = { background = "list-hover" },
++		[".tree-root-label"] = { size = "small", weight = "bold" },
++		[".tree-reveal"] = { padding = { 2, 6 }, radius = 4, gap = 4 },
++		[".tree-reveal:hover"] = { background = "list-hover" },
++		[".tree-reveal-icon"] = { color = "muted-foreground" },
++		[".tree-chevron"] = { color = "muted-foreground" },
++		[".tree-file"] = { color = "muted-foreground" },
++		[".tree-folder"] = { color = "muted-foreground" },
++	},
++
++	init = function(previous: State?, props): (State, { any }?)
++		local state: State = {
++			open = previous and previous.open or {},
++			collapsed = previous and previous.collapsed or false,
++			selected = previous and previous.selected,
++		}
++		-- Folders open before a reload or a relaunch are listed again: a
++		-- new provider lists only the root.
++		return state, if next(state.open) then list_open(state, props) else nil
++	end,
++
++	update = function(state: State, msg, props)
++		if type(msg) ~= "table" then
++			return
++		end
++		if msg.toggle then
++			state.open[msg.toggle] = if state.open[msg.toggle] then nil else true
++			return state, list_open(state, props)
++		elseif msg.collapse ~= nil then
++			state.collapsed = not state.collapsed
++		elseif msg.open then
++			state.selected = msg.open
++			-- With the project it is in: the project follows the terminal,
++			-- and a tab keeps the file it opened.
++			return state, {
++				{ to = "editor", msg = { open = msg.open, root = msg.root } },
++				{ to = "inspector", msg = { select = msg.open } },
++			}
++		end
++	end,
++
++	view = function(state: State, app, props)
++		local files = app.files
++		if not files then
++			return frame(props, { ui.text { "Loading files…", tone = "muted" } }, nil)
++		end
++		if not files.available then
++			return frame(props, { ui.text { files.reason or "No files to show.", tone = "muted" } }, nil)
++		end
++
++		-- The open part of the tree, flat and in order; only the lines that
++		-- show are drawn.
++		local lines: { Line } = {}
++		local function add(dir: string, depth: number)
++			local entries = files.dirs[dir]
++			if not entries then
++				-- Opened, and the provider has not listed it yet.
++				table.insert(lines, { path = dir, depth = depth })
++				return
++			end
++			for _, entry in entries do
++				local path = if dir == "" then entry.name else `{dir}/{entry.name}`
++				local open = entry.dir and state.open[path] or false
++				table.insert(lines, { path = path, depth = depth, entry = entry, open = open })
++				if open then
++					add(path, depth + 1)
++				end
++			end
++		end
++
++		local root = ui.row {
++			class = "tree-root",
++			align = "center",
++			msg = { collapse = true },
++			ui.icon {
++				name = if state.collapsed then "chevron-right" else "chevron-down",
++				class = "tree-chevron",
++				size = "small",
++			},
++			ui.text { string.upper(files.root), class = "tree-root-label" },
++		}
++		if state.collapsed then
++			return frame(props, { root }, files.path)
++		end
++		add("", 0)
++		return frame(props, {
++			root,
++			ui.list {
++				id = "tree",
++				count = #lines,
++				row_height = ROW_HEIGHT,
++				row = function(index)
++					return line(state, lines[index], files.path)
++				end,
++			},
++		}, files.path)
++	end,
++}
+diff --git a/crates/sheprd-gpui/moonframe/app/providers/files/files.sh b/crates/sheprd-gpui/moonframe/app/providers/files/files.sh
+new file mode 100755
+index 000000000..a71be9774
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/app/providers/files/files.sh
+@@ -0,0 +1,407 @@
++#!/usr/bin/env bash
++# Prints the project's files as one JSON line: when they change (looked at
++# every few seconds) and at once when a mod sends a message
++# (`to = "provider:files"`). Exits when the app closes its stdin.
++#
++# Output: { root = "<folder name>", path = "<absolute path>",
++#           cwd = "<where a terminal starts: the project, else the launch folder, else path>",
++#           dirs = { [""] = entries, ["app/mods"] = entries, ... } }
++# where entries are { name, dir, ignored } with folders first, each group
++# sorted without regard to case. Only the root and the open folders are
++# listed, so a large folder costs nothing until it is opened.
++#
++# Messages: `{ open = "app\napp/mods", owner = "tab-2" }` sets which folders
++# that explorer has open (their paths from the root, one per line); the
++# folders listed are those any explorer has open. Anything else looks again.
++#
++# The root is the repository of the terminal the user last used
++# (MOONFRAME_PROJECT at start, then `{ project = "<path>" }` from the app as
++# it moves), else the git repository `moonframe` was started in
++# (MOONFRAME_LAUNCH_DIR), else the one the app runs from; set MOONFRAME_FILES
++# to show another folder. Without any, as for an installed app opened from
++# the Dock, it lists home, named `~`. Plain bash (3.2 or later), no jq or
++# python: every string goes through `jstr`.
++
++USER_HOME=${HOME:-$USERPROFILE}
++POLL=3             # seconds between looks
++MAX_ENTRIES=500    # entries listed per folder
++MAX_OPEN=100       # folders listed besides the root
++HIDDEN=".git .DS_Store"   # never listed, as an editor hides them
++
++# ---------------------------------------------------------------- JSON ----
++
++bs='\'
++dq='"'
++CTRL_CHARS=()
++CTRL_CODES=()
++for ((code = 1; code < 32; code++)); do
++    printf -v octal '%03o' "$code"
++    printf -v char "\\$octal"
++    CTRL_CHARS+=("$char")
++    case $code in
++        9) CTRL_CODES+=('\t') ;;
++        10) CTRL_CODES+=('\n') ;;
++        13) CTRL_CODES+=('\r') ;;
++        *) printf -v escaped '\\u%04x' "$code" && CTRL_CODES+=("$escaped") ;;
++    esac
++done
++
++# Sets J to $1 as a JSON string, quotes included. No subshell: it runs for
++# every path and diff line.
++jstr() {
++    local s=$1 i
++    case $s in
++        *[\\\"]*)
++            s=${s//"$bs"/"$bs$bs"}
++            s=${s//"$dq"/"$bs$dq"}
++            ;;
++    esac
++    if [[ $s == *[[:cntrl:]]* ]]; then
++        for ((i = 0; i < 31; i++)); do
++            s=${s//"${CTRL_CHARS[i]}"/"${CTRL_CODES[i]}"}
++        done
++    fi
++    J="\"$s\""
++}
++
++# Sets J to $1 as a JSON number, or 0 when it is not one.
++jnum() {
++    case $1 in
++        '' | *[!0-9]*) J=0 ;;
++        *) J=$((10#$1)) ;;
++    esac
++}
++
++jbool() {
++    if [ -n "$1" ]; then J=true; else J=false; fi
++}
++
++# The string in a JSON message after "$1": (a key the host serialised), or
++# nothing. Sets FOUND to `string`, `false`, `null` or empty, and VALUE.
++json_field() {
++    local line=$1 key=$2 rest out='' c i hex
++    FOUND=
++    VALUE=
++    case $line in
++        *"\"$key\":\""*) rest=${line#*"\"$key\":\""} ;;
++        *"\"$key\":false"*) FOUND=false && return ;;
++        *"\"$key\":null"*) FOUND=null && return ;;
++        *) return ;;
++    esac
++    i=0
++    while [ "$i" -lt "${#rest}" ]; do
++        c=${rest:i:1}
++        if [ "$c" = '"' ]; then
++            FOUND=string
++            VALUE=$out
++            return
++        fi
++        if [ "$c" = '\' ]; then
++            i=$((i + 1))
++            c=${rest:i:1}
++            case $c in
++                n) c=$'\n' ;;
++                t) c=$'\t' ;;
++                r) c=$'\r' ;;
++                b) c=$'\b' ;;
++                f) c=$'\f' ;;
++                u)
++                    hex=${rest:i+1:4}
++                    i=$((i + 4))
++                    case $hex in
++                        00[0-7][0-9a-fA-F]) printf -v c "\\x${hex:2:2}" ;;
++                        *) printf -v c "\\u$hex" ;;   # bash 4.2+
++                    esac
++                    ;;
++            esac
++        fi
++        out+=$c
++        i=$((i + 1))
++    done
++}
++
++# --------------------------------------------------------------- files ----
++
++# Each explorer's open folders: OWNERS[i] has OWNED[i], paths one per line.
++# Parallel arrays, as bash 3.2 has no associative ones.
++OWNERS=()
++OWNED=()
++OPEN=()
++
++# Sets owner $1's open folders to $2, then OPEN to every owner's, once each.
++set_open() {
++    local owner=$1 list=$2 i found= dir seen=$'\n'
++    for ((i = 0; i < ${#OWNERS[@]}; i++)); do
++        if [ "${OWNERS[i]}" = "$owner" ]; then
++            OWNED[i]=$list
++            found=1
++        fi
++    done
++    if [ -z "$found" ]; then
++        OWNERS+=("$owner")
++        OWNED+=("$list")
++    fi
++    OPEN=()
++    for list in "${OWNED[@]}"; do
++        while IFS= read -r dir; do
++            [ -n "$dir" ] || continue
++            case $seen in *$'\n'"$dir"$'\n'*) continue ;; esac
++            seen+="$dir"$'\n'
++            OPEN+=("$dir")
++        done <<<"$list"
++    done
++}
++
++# Whether folder $1 (a path from the root) is inside the root once symlinks
++# are resolved: a link in the project to /etc is not listed.
++inside_root() {
++    local real
++    real=$(cd "$ROOT${1:+/$1}" 2>/dev/null && pwd -P) || return 1
++    [ "$real" = "$ROOT_REAL" ] || [[ $real == "$ROOT_REAL"/* ]]
++}
++
++# Sets ENTRIES_JSON to folder $1's entries (a path from the root, "" for the
++# root itself), folders first.
++list_dir() {
++    local dir=$1 base name kind count=0 dirs=() files=() ignored sep=
++    base=$ROOT${dir:+/$dir}
++    [ -d "$base" ] && inside_root "$dir" || { ENTRIES_JSON=; return 1; }
++    while IFS= read -r -d '' path; do
++        name=${path##*/}
++        case " $HIDDEN " in *" $name "*) continue ;; esac
++        [[ $name == *$'\n'* ]] && continue
++        if [ -d "$path" ]; then dirs+=("$name"); else files+=("$name"); fi
++    done < <(find "$base" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
++    IGNORED_SET=$'\n'
++    if [ -n "$GIT" ] && [ $((${#dirs[@]} + ${#files[@]})) -gt 0 ]; then
++        # One `git check-ignore` for the whole folder.
++        while IFS= read -r -d '' ignored; do
++            IGNORED_SET+="${ignored##*/}"$'\n'
++        done < <(
++            for name in "${dirs[@]}" "${files[@]}"; do
++                printf '%s\0' "${dir:+$dir/}$name"
++            done | git -C "$ROOT" check-ignore -z --stdin 2>/dev/null
++        )
++    fi
++    ENTRIES_JSON=
++    for kind in dir file; do
++        local names=()
++        if [ "$kind" = dir ]; then names=("${dirs[@]}"); else names=("${files[@]}"); fi
++        [ ${#names[@]} -gt 0 ] || continue
++        while IFS= read -r name; do
++            count=$((count + 1))
++            [ "$count" -le "$MAX_ENTRIES" ] || break
++            jstr "$name"
++            ENTRIES_JSON+="$sep{\"name\":$J,\"dir\":$([ "$kind" = dir ] && echo true || echo false)"
++            case $IGNORED_SET in
++                *$'\n'"$name"$'\n'*) ENTRIES_JSON+=',"ignored":true}' ;;
++                *) ENTRIES_JSON+=',"ignored":false}' ;;
++            esac
++            sep=,
++        done < <(printf '%s\n' "${names[@]}" | LC_ALL=C sort -f)
++    done
++}
++
++emit() {
++    local force=$1 dir name out sep=, count=0
++    list_dir "" || return
++    name=${ROOT##*/}
++    [ "$ROOT" -ef "$USER_HOME" ] && name='~'
++    jstr "$name" && out="{\"available\":true,\"root\":$J"
++    jstr "$ROOT" && out+=",\"path\":$J"
++    jstr "$CWD" && out+=",\"cwd\":$J"
++    out+=",\"dirs\":{\"\":[$ENTRIES_JSON]"
++    for dir in "${OPEN[@]}"; do
++        count=$((count + 1))
++        [ "$count" -le "$MAX_OPEN" ] || break
++        # Only relative paths without `..`, `.` or empty parts; list_dir
++        # then checks the resolved folder is still inside the root.
++        case "/$dir/" in */../* | */./* | *//*) continue ;; esac
++        list_dir "$dir" || continue
++        jstr "$dir"
++        out+="$sep$J:[$ENTRIES_JSON]"
++    done
++    out+='}}'
++    if [ "$out" != "$LAST" ] || [ -n "$force" ]; then
++        printf '%s\n' "$out"
++        LAST=$out
++    fi
++}
++
++# The repository holding folder $1, unless it is home (a dotfiles
++# repository).
++repository() {
++    local top
++    top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 1
++    [ -n "$top" ] && ! [ "$top" -ef "$USER_HOME" ] && printf '%s' "$top"
++}
++
++# The folder of the workspace the window shows: Herdr's newest session
++# snapshot, so the tree follows the sidebar's selected project rather than
++# the terminal last used.
++focused_cwd() {
++    /usr/bin/python3 - <<'PYW'
++import glob, json, os, shutil, subprocess
++home = os.path.expanduser("~")
++
++def snapshot_cwd(wsid):
++    snapshots = glob.glob(home + "/.config/herdr/session-snapshots/*.json")
++    snapshots.sort(key=os.path.getmtime, reverse=True)
++    for path in snapshots[:12]:
++        try:
++            state = json.load(open(path))
++        except Exception:
++            continue
++        for workspace in state.get("workspaces") or []:
++            if workspace.get("id") != wsid:
++                continue
++            cwd = workspace.get("identity_cwd")
++            if not cwd:
++                for tab in workspace.get("tabs") or []:
++                    for pane in (tab.get("panes") or {}).values():
++                        if pane.get("cwd"):
++                            cwd = pane["cwd"]
++                            break
++                    if cwd:
++                        break
++            if cwd:
++                return cwd
++    return None
++
++def cli_cwd():
++    for exe in (shutil.which("sheprd"), "/opt/homebrew/bin/sheprd",
++                home + "/.local/bin/sheprd",
++                "/Applications/Sheprd.app/Contents/MacOS/sheprd",
++                home + "/Applications/Sheprd Groupes.app/Contents/MacOS/sheprd"):
++        if not exe or not os.path.exists(exe):
++            continue
++        try:
++            data = json.loads(subprocess.run([exe, "status", "--json"],
++                capture_output=True, text=True, timeout=2).stdout)
++        except Exception:
++            continue
++        wsid = None
++        for window in data.get("windows") or []:
++            if window.get("active"):
++                wsid = window.get("workspace")
++                break
++        if not wsid:
++            wsid = next((w.get("workspace") for w in data.get("windows") or []), None)
++        if wsid:
++            cwd = snapshot_cwd(wsid)
++            if cwd:
++                return cwd
++    return None
++
++cwd = cli_cwd()
++if not cwd:
++    snapshots = glob.glob(home + "/.config/herdr/session-snapshots/*.json")
++    snapshots.sort(key=os.path.getmtime, reverse=True)
++    for path in snapshots[:12]:
++        try:
++            state = json.load(open(path))
++        except Exception:
++            continue
++        workspaces = state.get("workspaces") or []
++        index = state.get("active")
++        ordered = workspaces
++        if isinstance(index, int) and 0 <= index < len(workspaces):
++            ordered = [workspaces[index]] + [w for i, w in enumerate(workspaces) if i != index]
++        for workspace in ordered:
++            cwd = workspace.get("identity_cwd")
++            if cwd:
++                break
++print(cwd or "")
++PYW
++}
++
++# Sets ROOT, ROOT_REAL, CWD and GIT: MOONFRAME_FILES, else the repository of
++# the project the user works in (PROJECT: the terminal they last used),
++# else the one `moonframe` was started in, else the one holding the app,
++# else home. The docs provider finds the same root, so the editor opens the file the
++# explorer names.
++choose_root() {
++    if [ -n "$MOONFRAME_FILES" ]; then
++        ROOT=$MOONFRAME_FILES
++    else
++        ROOT=
++        [ -n "$PROJECT" ] && ROOT=$(repository "$PROJECT")
++        [ -n "$ROOT" ] || ROOT=$(focused_cwd)
++        [ -n "$ROOT" ] || { [ -n "$MOONFRAME_LAUNCH_DIR" ] && ROOT=$(repository "$MOONFRAME_LAUNCH_DIR"); }
++        [ -n "$ROOT" ] || ROOT=$(repository ../..)
++        [ -n "$ROOT" ] || ROOT=$USER_HOME
++    fi
++    ROOT=${ROOT%/}
++    ROOT_REAL=$(cd "$ROOT" 2>/dev/null && pwd -P)
++    # Where a terminal starts: the project, else the folder `moonframe` was
++    # started in, else the root.
++    if [ -n "$PROJECT" ] && [ -z "$MOONFRAME_FILES" ]; then
++        CWD=$ROOT
++    else
++        CWD=${MOONFRAME_LAUNCH_DIR:-$ROOT}
++    fi
++    GIT=
++    [ -n "$ROOT_REAL" ] && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 && GIT=1
++}
++
++# What it prints with no root to list: a home that can't be read, or a
++# MOONFRAME_FILES that isn't a folder.
++UNAVAILABLE='{"available":false,"reason":"no folder to show; set MOONFRAME_FILES to one"}'
++
++PROJECT=$MOONFRAME_PROJECT
++choose_root
++force=1
++while true; do
++    # The focused workspace moves as the user clicks one: follow it.
++    FOCUSED=$(focused_cwd)
++    if [ -n "$FOCUSED" ] && [ "$FOCUSED" != "$PROJECT" ]; then
++        PROJECT=$FOCUSED
++        choose_root
++        force=1
++    fi
++    if [ -n "$ROOT" ] && [ -n "$ROOT_REAL" ]; then
++        emit "$force"
++    elif [ "$LAST" != "$UNAVAILABLE" ]; then
++        printf '%s\n' "$UNAVAILABLE"
++        LAST=$UNAVAILABLE
++    fi
++    force=
++    # A message, or POLL quiet seconds, looks again. The app closing stdin
++    # ends the script. bash 3.2 returns 1 for both a timeout and the end of
++    # input, so a `read` that failed before its timeout means the end.
++    started=$SECONDS
++    if IFS= read -r -t "$POLL" message; then
++        force=1
++        case $message in
++            # From the app itself (no mod has an empty name, and `from`
++            # comes first): the project the user works in moved.
++            '{"from":"","message":'*)
++                json_field "$message" project
++                if [ "$FOUND" = string ] && [ "$VALUE" != "$PROJECT" ]; then
++                    PROJECT=$VALUE
++                    choose_root
++                fi
++                continue
++                ;;
++        esac
++        json_field "$message" reveal
++        if [ "$FOUND" = string ] && [ -n "$VALUE" ]; then
++            case "$OSTYPE" in
++                darwin*) open -R "$VALUE" >/dev/null 2>&1 ;;
++                *) xdg-open "$(dirname "$VALUE")" >/dev/null 2>&1 ;;
++            esac
++            continue
++        fi
++        json_field "$message" open
++        if [ "$FOUND" = string ]; then
++            list=$VALUE
++            json_field "$message" owner
++            set_open "$VALUE" "$list"
++        fi
++    else
++        status=$?
++        if [ "$status" -le 128 ] && [ $((SECONDS - started)) -lt "$((POLL - 1))" ]; then
++            exit 0
++        fi
++    fi
++done
+diff --git a/crates/sheprd-gpui/moonframe/app/providers/files/provider.toml b/crates/sheprd-gpui/moonframe/app/providers/files/provider.toml
+new file mode 100644
+index 000000000..bf2760e40
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/app/providers/files/provider.toml
+@@ -0,0 +1,6 @@
++# The project's files, shared as `app.files`: the entries of the root folder
++# and of each folder the explorer has open, folders first, with git-ignored
++# ones marked. A process provider: it reads your files with your access.
++# Needs bash (3.2 or later); git, if present, marks ignored entries.
++command = ["bash", "files.sh"]
++kind    = "process"
+diff --git a/crates/sheprd-gpui/moonframe/app/providers/gitcounts/gitcounts.py b/crates/sheprd-gpui/moonframe/app/providers/gitcounts/gitcounts.py
+new file mode 100644
+index 000000000..fca51bac6
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/app/providers/gitcounts/gitcounts.py
+@@ -0,0 +1,394 @@
++#!/usr/bin/env python3
++"""Line counts and project icons for every workspace Herdr lists.
++
++Prints one JSON line, `{ "counts": { "<checkout>": { "added", "removed",
++"dirty", "icon"? } } }`, whenever they change. The checkouts come from
++Herdr's session snapshots (like the gitgraph provider), and a mod may also
++name some on stdin: `{ "roots": ["<path>", …] }`. Exits when the app closes
++stdin.
++
++Tracked changes against HEAD are summed (staged and unstaged); untracked
++files make the checkout dirty but count no line, as Sheprd's own bar does.
++A checkout's `icon.png` is copied into the app's image cache, the only
++folder a mod may show pictures from.
++"""
++
++import glob
++import hashlib
++import json
++import os
++import select
++import shutil
++import subprocess
++import sys
++import time
++from pathlib import Path
++
++POLL = 3.0
++TIMEOUT = 3
++
++CACHE = Path(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")) / "sheprd-moonframe" / "images"
++COPIED = {}
++DEBUG = Path("/tmp/gitcounts-debug.log")
++
++
++def debug(line: str) -> None:
++    try:
++        with DEBUG.open("a") as log:
++            log.write(f"{time.time():.0f} {line}\n")
++    except Exception:
++        pass
++
++
++def git(root: str, *args: str) -> str:
++    try:
++        done = subprocess.run(
++            ["git", "-C", root, *args],
++            capture_output=True,
++            text=True,
++            timeout=TIMEOUT,
++        )
++        return done.stdout
++    except Exception:
++        return ""
++
++
++def icon_for(root: str):
++    """The project's icon: its checkout's, else the repository's or the main
++    worktree's. A linked worktree often has no icon of its own, while the
++    checkout it was made from does."""
++    try:
++        candidates = [Path(root) / "icon.png"]
++        top = git(root, "rev-parse", "--show-toplevel").strip()
++        if top and Path(top) != Path(root):
++            candidates.append(Path(top) / "icon.png")
++        common = git(root, "rev-parse", "--git-common-dir").strip()
++        if common:
++            main = Path(os.path.abspath(os.path.join(root, common))).parent
++            candidates.append(main / "icon.png")
++        source = next((path for path in candidates if path.is_file()), None)
++        if source is None:
++            return None
++        stat = source.stat()
++        key = (stat.st_mtime_ns, stat.st_size)
++        CACHE.mkdir(parents=True, exist_ok=True)
++        dest = CACHE / f"gitcounts-{hashlib.sha1(str(source).encode()).hexdigest()[:12]}{source.suffix}"
++        if COPIED.get(str(source)) != key or not dest.is_file():
++            shutil.copyfile(source, dest)
++            COPIED[str(source)] = key
++        return str(dest)
++    except Exception:
++        return None
++
++
++def counts(root: str):
++    try:
++        diff = git(root, "diff", "HEAD", "--numstat")
++        added = removed = 0
++        for line in diff.splitlines():
++            parts = line.split("\t")
++            if len(parts) < 2:
++                continue
++            if parts[0].isdigit():
++                added += int(parts[0])
++            if parts[1].isdigit():
++                removed += int(parts[1])
++        # Untracked folders (node_modules…) make the scan crawl; tracked
++        # changes carry the lines, so the dirty bit follows them.
++        status = git(root, "status", "--porcelain", "--untracked-files=no")
++        found = {
++            "added": added,
++            "removed": removed,
++            "dirty": bool(status.strip()),
++        }
++        icon = icon_for(root)
++        if icon is not None:
++            found["icon"] = icon
++        return found
++    except Exception:
++        return None
++
++
++def focused_checkout():
++    """The focused workspace's checkout, as the running app reports it."""
++    import glob as _glob
++    import shutil as _shutil
++    import subprocess as _subprocess
++    home = os.path.expanduser("~")
++    def snapshot_cwd(wsid):
++        snapshots = _glob.glob(home + "/.config/herdr/session-snapshots/*.json")
++        snapshots.sort(key=os.path.getmtime, reverse=True)
++        for path in snapshots[:12]:
++            try:
++                state = json.load(open(path))
++            except Exception:
++                continue
++            for workspace in state.get("workspaces") or []:
++                if workspace.get("id") != wsid:
++                    continue
++                cwd = workspace.get("identity_cwd")
++                if cwd:
++                    return cwd
++        return None
++    for exe in (_shutil.which("sheprd"), "/opt/homebrew/bin/sheprd",
++                home + "/.local/bin/sheprd",
++                "/Applications/Sheprd.app/Contents/MacOS/sheprd",
++                home + "/Applications/Sheprd Groupes.app/Contents/MacOS/sheprd"):
++        if not exe or not os.path.exists(exe):
++            continue
++        try:
++            data = json.loads(_subprocess.run([exe, "status", "--json"],
++                capture_output=True, text=True, timeout=2).stdout)
++        except Exception:
++            continue
++        wsid = None
++        for window in data.get("windows") or []:
++            if window.get("active"):
++                wsid = window.get("workspace")
++                break
++        if not wsid:
++            wsid = next((w.get("workspace") for w in data.get("windows") or []), None)
++        if wsid:
++            cwd = snapshot_cwd(wsid)
++            if cwd:
++                return cwd
++    return None
++
++
++def workspace_cwd(wsid: str):
++    """The checkout of a sidebar workspace, from Herdr's snapshots."""
++    home = os.path.expanduser("~")
++    snapshots = glob.glob(home + "/.config/herdr/session-snapshots/*.json")
++    snapshots.sort(key=os.path.getmtime, reverse=True)
++    for path in snapshots[:12]:
++        try:
++            with open(path) as handle:
++                state = json.load(handle)
++        except Exception:
++            continue
++        for workspace in state.get("workspaces") or []:
++            if workspace.get("id") != wsid:
++                continue
++            cwd = workspace.get("identity_cwd")
++            if not cwd:
++                for tab in workspace.get("tabs") or []:
++                    for pane in (tab.get("panes") or {}).values():
++                        if pane.get("cwd"):
++                            cwd = pane["cwd"]
++                            break
++                    if cwd:
++                        break
++            if cwd:
++                return cwd
++    return None
++
++
++def changes_of(root: str):
++    """The checkout's changed files: status, path, and diff lines."""
++    try:
++        numstat = {}
++        for line in git(root, "diff", "HEAD", "--numstat").splitlines():
++            parts = line.split("\t")
++            if len(parts) >= 3:
++                numstat[parts[2]] = (parts[0], parts[1])
++        entries = []
++        for line in git(root, "status", "--porcelain").splitlines():
++            if len(line) < 4:
++                continue
++            status = line[:2].strip() or "?"
++            path = line[3:]
++            added, removed = numstat.get(path, ("0", "0"))
++            entries.append({"path": path, "status": status,
++                            "added": added, "removed": removed})
++        return entries[:200]
++    except Exception:
++        return []
++
++
++def workspace_paths():
++    """Every sidebar workspace's checkout, keyed by its Herdr id. A mod
++    without a `repo_key` (most rows) groups its projects from this."""
++    paths = {}
++    home = os.path.expanduser("~")
++    snapshots = glob.glob(home + "/.config/herdr/session-snapshots/*.json")
++    snapshots.sort(key=os.path.getmtime, reverse=True)
++    for path in snapshots[:12]:
++        try:
++            with open(path) as handle:
++                state = json.load(handle)
++        except Exception:
++            continue
++        for workspace in state.get("workspaces") or []:
++            wsid = workspace.get("id")
++            cwd = workspace.get("identity_cwd")
++            if not cwd:
++                for tab in workspace.get("tabs") or []:
++                    for pane in (tab.get("panes") or {}).values():
++                        if pane.get("cwd"):
++                            cwd = pane["cwd"]
++                            break
++                    if cwd:
++                        break
++            if wsid and cwd and wsid not in paths:
++                paths[wsid] = cwd
++    return paths
++
++
++def workspace_roots():
++    """Every workspace's checkout, from Herdr's newest session snapshots."""
++    roots = []
++    home = os.path.expanduser("~")
++    snapshots = glob.glob(home + "/.config/herdr/session-snapshots/*.json")
++    snapshots.sort(key=os.path.getmtime, reverse=True)
++    for path in snapshots[:12]:
++        try:
++            with open(path) as handle:
++                state = json.load(handle)
++        except Exception:
++            continue
++        for workspace in state.get("workspaces") or []:
++            cwd = workspace.get("identity_cwd")
++            if not cwd:
++                for tab in workspace.get("tabs") or []:
++                    for pane in (tab.get("panes") or {}).values():
++                        if pane.get("cwd"):
++                            cwd = pane["cwd"]
++                            break
++                    if cwd:
++                        break
++            if cwd and cwd not in roots:
++                roots.append(cwd)
++    return roots
++
++
++def named_roots(line: str):
++    """The checkouts a message names: a mod's roots, or the app's project."""
++    try:
++        msg = json.loads(line)
++    except Exception:
++        msg = None
++    if isinstance(msg, dict):
++        roots = msg.get("roots")
++        if isinstance(roots, list):
++            return [path for path in roots if isinstance(path, str)]
++        if isinstance(msg.get("workspace"), str):
++            cwd = workspace_cwd(msg["workspace"])
++            return [cwd] if cwd else []
++        if isinstance(msg.get("project"), str):
++            return [msg["project"]]
++        inner = msg.get("message") or msg.get("msg")
++        if isinstance(inner, dict):
++            return named_roots(json.dumps(inner))
++    marker = '"project":"'
++    if marker in line:
++        return [line.split(marker, 1)[1].split('"', 1)[0]]
++    return None
++
++
++KEY_CACHE = {}
++SKIP = set()
++
++
++def keys_for(root: str):
++    """The names a checkout answers under: its own path, its repository root,
++    and the `.git` folder's parent (the sidebar's repo key), cached."""
++    if root in KEY_CACHE:
++        return KEY_CACHE[root]
++    keys = {root}
++    top = git(root, "rev-parse", "--show-toplevel").strip()
++    if not top:
++        SKIP.add(root)
++        return None
++    keys.add(top)
++    common = git(root, "rev-parse", "--git-common-dir").strip()
++    if common:
++        keys.add(os.path.dirname(os.path.abspath(os.path.join(root, common))))
++    KEY_CACHE[root] = keys
++    return keys
++
++
++def main() -> None:
++    extra = []
++    focus = focused_checkout()
++    data = {}
++    known = []
++    queue = []
++    last = None
++    # Publish at once, so the app keeps a provider that answers quickly; the
++    # checkouts fill in a few at a time after that.
++    sys.stdout.write(json.dumps({"counts": {}}) + "\n")
++    sys.stdout.flush()
++    while True:
++        ready, _, _ = select.select([sys.stdin], [], [], POLL)
++        if ready:
++            line = sys.stdin.readline()
++            if line == "":
++                return
++            named = named_roots(line)
++            if named is not None:
++                # Keep the checkouts the mods named watching, not just the
++                # newest: the shell and the details pane name different ones
++                # in turn, and a later message must not drop the other's
++                # changed files.
++                for root in named:
++                    if root and root not in extra:
++                        extra.append(root)
++                extra = extra[-8:]
++        live = focused_checkout()
++        if live:
++            focus = live
++        roots = list(extra)
++        for root in workspace_roots():
++            if root not in roots:
++                roots.append(root)
++        if roots != known:
++            known = roots
++            queue = [root for root in roots if root not in SKIP]
++        # The focused checkout stays fresh; the rest fill in, a few per poll.
++        for root in extra:
++            if root not in SKIP:
++                queue = [root] + [item for item in queue if item != root]
++        # The checkouts whose changed files are read: the mod names one, and
++        # the CLI's focus is a fallback. Every other checkout of the same
++        # repository (a worktree) answers under the same repository keys, so
++        # it must not overwrite the entry that carries the files.
++        watched = [root for root in [*extra, focus] if root]
++        watched_keys = set()
++        for root in watched:
++            keys = keys_for(root)
++            if keys:
++                watched_keys |= keys
++        for _ in range(min(12, len(queue))):
++            root = queue.pop(0)
++            if root in SKIP:
++                continue
++            keys = keys_for(root)
++            if keys is None:
++                continue
++            found = counts(root)
++            if found is not None:
++                # The mod names the checkout it shows; follow that, and the
++                # CLI's focus as a fallback.
++                if root in watched:
++                    found["changes"] = changes_of(root)
++                    found["dirty"] = bool(found["changes"])
++                    debug(f"changes {root}: {len(found['changes'])}")
++                for key in keys:
++                    if root not in watched and key in watched_keys:
++                        continue
++                    data[key] = found
++        if not queue:
++            queue = [root for root in known if root not in SKIP]
++        debug(f"tick extra={extra} roots={len(roots)} queue={len(queue)} data={len(data)} skip={len(SKIP)}")
++        # `data` is mutated in place, so comparing it with a dict saved from
++        # the last publish always says "equal": serialize the snapshot.
++        payload = json.dumps({"counts": data, "workspaces": workspace_paths()})
++        if payload != last:
++            sys.stdout.write(payload + "\n")
++            sys.stdout.flush()
++            last = payload
++            debug(f"publish {len(data)} keys")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/crates/sheprd-gpui/moonframe/app/providers/gitcounts/provider.toml b/crates/sheprd-gpui/moonframe/app/providers/gitcounts/provider.toml
+new file mode 100644
+index 000000000..e7b7736f9
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/app/providers/gitcounts/provider.toml
+@@ -0,0 +1,6 @@
++# Local uncommitted line counts for the checkouts a mod names, shared as
++# `app.gitcounts` for the right pane's ± badge. The git built into this build
++# is left out, so this runs `git diff` with your access.
++command = ["python3", "gitcounts.py"]
++kind    = "process"
++publish = "latest"
+diff --git a/crates/sheprd-gpui/moonframe/app/providers/gitgraph/gitgraph.sh b/crates/sheprd-gpui/moonframe/app/providers/gitgraph/gitgraph.sh
+new file mode 100644
+index 000000000..b36250afc
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/app/providers/gitgraph/gitgraph.sh
+@@ -0,0 +1,354 @@
++#!/usr/bin/env bash
++# Prints the focused repository's recent commits as one JSON line, for the
++# right pane's graph: when they change (looked at every few seconds) and at
++# once when a mod sends a message. Exits when the app closes its stdin.
++#
++# Output: { repository, root, path, branch, github, commits = { { sha,
++#   short, parents, subject, author, refs } } }, children before parents, as
++#   `git log` gives them. `github` is the repository's page on github.com,
++#   or "" when its remote is not GitHub's.
++#
++# The repository is the project the user works in (MOONFRAME_PROJECT, then
++# `{ project = "<path>" }` from the app as it moves), or the folder a mod
++# names with `{ root = "<path>" }`: the focused worktree's. Plain bash (3.2
++# or later): every string goes through `jstr`.
++
++POLL=3  # seconds between looks
++MAX=80  # commits kept
++
++APP_PROJECT=${MOONFRAME_PROJECT:-}
++WANTED=
++PROJECT=${WANTED:-${APP_PROJECT:-$PWD}}
++
++# Sets J to $1 as a JSON string, quotes included. No subshell: it runs for
++# every field of every commit.
++jstr() {
++    local s=$1
++    s=${s//\\/\\\\}
++    s=${s//\"/\\\"}
++    s=${s//$'\t'/\\t}
++    s=${s//$'\n'/\\n}
++    s=${s//$'\r'/}
++    J="\"$s\""
++}
++
++# The JSON array of a commit's refs (`main, origin/main, tag: v1`): `HEAD ->`
++# and `tag:` dropped, and `origin/HEAD`, which says nothing.
++refs_json() {
++    local list=$1 item name out= sep=
++    while [ -n "$list" ]; do
++        item=${list%%, *}
++        case $list in
++            *,*) list=${list#*, } ;;
++            *) list= ;;
++        esac
++        case $item in
++            'HEAD -> '*) name=${item#'HEAD -> '} ;;
++            'tag: '*) name=${item#'tag: '} ;;
++            *) name=$item ;;
++        esac
++        case $name in
++            '' | 'origin/HEAD') continue ;;
++        esac
++        jstr "$name"
++        out="$out$sep$J"
++        sep=,
++    done
++    printf '[%s]' "$out"
++}
++
++# The repository's page on github.com, from any of the remote's URL forms,
++# or nothing when its remote is elsewhere.
++github_url() {
++    local url=$1 path
++    case $url in
++        git@github.com:*) path=${url#git@github.com:} ;;
++        ssh://git@github.com/*) path=${url#ssh://git@github.com/} ;;
++        https://github.com/* | http://github.com/*) path=${url#*github.com/} ;;
++        git://github.com/*) path=${url#git://github.com/} ;;
++        *) return 0 ;;
++    esac
++    printf 'https://github.com/%s' "${path%.git}"
++}
++
++# The whole publication, as one line without its newline.
++build() {
++    local top branch commits= sep= sha short parents subject author refs
++    local one plist ps root remote web=
++    if ! top=$(git -C "$PROJECT" rev-parse --show-toplevel 2>/dev/null); then
++        printf '{"repository":false}'
++        return
++    fi
++    branch=$(git -C "$PROJECT" rev-parse --abbrev-ref HEAD 2>/dev/null) || branch=HEAD
++    remote=$(git -C "$PROJECT" remote 2>/dev/null | head -n1)
++    [ -n "$remote" ] && web=$(github_url "$(git -C "$PROJECT" remote get-url "$remote" 2>/dev/null)")
++    while IFS=$'\x1f' read -r sha short parents subject author refs; do
++        [ -n "$sha" ] || continue
++        plist= ps=
++        for p in $parents; do
++            jstr "$p"
++            plist="$plist$ps$J"
++            ps=,
++        done
++        jstr "$sha"
++        one="{\"sha\":$J"
++        jstr "$short"
++        one="$one,\"short\":$J"
++        one="$one,\"parents\":[$plist]"
++        jstr "$subject"
++        one="$one,\"subject\":$J"
++        jstr "$author"
++        one="$one,\"author\":$J"
++        one="$one,\"refs\":$(refs_json "$refs")}"
++        commits="$commits$sep$one"
++        sep=,
++    done < <(git -C "$PROJECT" log --max-count="$MAX" --pretty=tformat:'%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%D' 2>/dev/null)
++    jstr "$top"
++    local path=$J
++    root=$(basename "$top")
++    jstr "$root"
++    local name=$J
++    jstr "$branch"
++    local branch_json=$J
++    jstr "$web"
++    printf '{"repository":true,"root":%s,"path":%s,"branch":%s,"github":%s,"commits":[%s]}' "$name" "$path" "$branch_json" "$J" "$commits"
++}
++
++# The checkout of a sidebar workspace: Herdr keeps each workspace's directory
++# in its latest session snapshots, by the id the sidebar publishes. When only
++# a label is left (another host, an older snapshot), the project of that name
++# under the GitHub folders stands in.
++workspace_cwd() {
++    /usr/bin/python3 - "$1" "${2:-}" <<'PYW'
++import glob, json, os, sys
++
++wid, label = sys.argv[1], sys.argv[2]
++home = os.path.expanduser("~")
++found = None
++snapshots = glob.glob(home + "/.config/herdr/session-snapshots/*.json")
++snapshots.sort(key=os.path.getmtime, reverse=True)
++for path in snapshots[:12]:
++    try:
++        with open(path) as f:
++            state = json.load(f)
++    except Exception:
++        continue
++    for workspace in state.get("workspaces") or []:
++        if workspace.get("id") != wid:
++            continue
++        if not label:
++            label = workspace.get("custom_name") or ""
++        found = workspace.get("identity_cwd")
++        if not found:
++            for tab in workspace.get("tabs") or []:
++                for pane in (tab.get("panes") or {}).values():
++                    if pane.get("cwd"):
++                        found = pane["cwd"]
++                        break
++                if found:
++                    break
++        if found:
++            break
++    if found:
++        break
++
++def is_repo(path):
++    return os.path.exists(os.path.join(path, ".git"))
++
++def in_repo(path):
++    while path and path != "/":
++        if is_repo(path):
++            return True
++        path = os.path.dirname(path)
++    return False
++
++candidate = found
++if found and in_repo(found):
++    print(found)
++    sys.exit(0)
++
++if label:
++    roots = [home + "/Documents/GitHub/PROJECTS", home + "/Documents/GitHub"]
++    for root in roots:
++        if not os.path.isdir(root):
++            continue
++        base = root.rstrip("/").count("/")
++        best = None
++        for current, dirs, _ in os.walk(root):
++            if current.count("/") - base >= 3:
++                dirs[:] = []
++                continue
++            dirs[:] = [d for d in dirs if not d.startswith(".")]
++            name = os.path.basename(current)
++            if name == label and is_repo(current):
++                print(current)
++                sys.exit(0)
++            if name.startswith(label) and is_repo(current) and best is None:
++                best = current
++        if best:
++            print(best)
++            sys.exit(0)
++if candidate:
++    print(candidate)
++PYW
++}
++
++# The workspace the right pane last showed, kept by the details mod: the graph
++# follows it from the start, as the pane does.
++saved_details() {
++    /usr/bin/python3 - <<'PYW'
++import json, os, sqlite3
++path = os.path.expanduser("~/.local/state/sheprd/state.sqlite")
++details = {}
++try:
++    connection = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
++    row = connection.execute(
++        "select value from state where key = 'mod:details'"
++    ).fetchone()
++    if row:
++        details = json.loads(row[0])
++except Exception:
++    pass
++print(details.get("workspace") or "")
++print(details.get("label") or "")
++PYW
++}
++
++# The workspace the window has active: its id, then the name it was given, so
++# the first publication before any mod speaks already shows a graph.
++active_workspace() {
++    /usr/bin/python3 - <<'PYW'
++import glob, json, os
++home = os.path.expanduser("~")
++snapshots = glob.glob(home + "/.config/herdr/session-snapshots/*.json")
++snapshots.sort(key=os.path.getmtime, reverse=True)
++for path in snapshots[:1]:
++    try:
++        with open(path) as f:
++            state = json.load(f)
++    except Exception:
++        continue
++    workspaces = state.get("workspaces") or []
++    index = state.get("active")
++    if isinstance(index, int) and 0 <= index < len(workspaces):
++        workspace = workspaces[index]
++        print(workspace.get("id", ""))
++        print(workspace.get("custom_name") or "")
++PYW
++}
++
++# The checkout the window shows now: the sidebar's selection, resolved
++# through Herdr's snapshots. A click moves the graph without any mod message.
++live_project() {
++    local active id label dir
++    active=$(active_workspace)
++    [ -n "$active" ] || return 0
++    {
++        IFS= read -r id
++        IFS= read -r label
++    } <<EOF
++$active
++EOF
++    [ -n "$id" ] || return 0
++    dir=$(workspace_cwd "$id" "$label")
++    [ -n "$dir" ] && printf '%s' "$dir"
++}
++
++# The project in a message: from the app itself (`from` empty, which no mod
++# has) as `project`, from a mod as `root` (the checkout of the repository's
++# `.git` path), or as `workspace`, the focused sidebar workspace's id.
++project_of() {
++    local line=$1 rest label dir
++    case $line in
++        *'"root":"'*)
++            rest=${line#*'"root":"'}
++            WANTED=${rest%%'"'*}
++            ;;
++        *'"workspace":"'*)
++            rest=${line#*'"workspace":"'}
++            rest=${rest%%'"'*}
++            label=
++            case $line in
++                *'"label":"'*)
++                    label=${line#*'"label":"'}
++                    label=${label%%'"'*}
++                    ;;
++            esac
++            dir=$(workspace_cwd "$rest" "$label")
++            if [ -n "$dir" ]; then
++                WANTED=$dir
++            else
++                WANTED=/nonexistent
++            fi
++            ;;
++        *'"project":"'*)
++            rest=${line#*'"project":"'}
++            APP_PROJECT=${rest%%'"'*}
++            ;;
++    esac
++    PROJECT=${WANTED:-${APP_PROJECT:-$PWD}}
++}
++
++# Before any mod speaks, follow the workspace the pane last showed; failing
++# that, the one the window has active.
++SAVED=$(saved_details)
++ACTIVE=$(active_workspace)
++if [ -n "$SAVED" ]; then
++    {
++        IFS= read -r SAVED_ID
++        IFS= read -r SAVED_LABEL
++    } <<EOF
++$SAVED
++EOF
++    if [ -n "$SAVED_ID" ]; then
++        SAVED_DIR=$(workspace_cwd "$SAVED_ID" "$SAVED_LABEL")
++        if [ -n "$SAVED_DIR" ]; then
++            WANTED=$SAVED_DIR
++            PROJECT=$WANTED
++        fi
++    fi
++fi
++if [ -z "$WANTED" ] && [ -n "$ACTIVE" ]; then
++    {
++        IFS= read -r ACTIVE_ID
++        IFS= read -r ACTIVE_LABEL
++    } <<EOF
++$ACTIVE
++EOF
++    ACTIVE_DIR=$(workspace_cwd "$ACTIVE_ID" "$ACTIVE_LABEL")
++    if [ -n "$ACTIVE_DIR" ]; then
++        WANTED=$ACTIVE_DIR
++        PROJECT=$WANTED
++    fi
++fi
++
++printf '%s %s\n' "$(date +%s)" "$PROJECT" >> /tmp/gitgraph-debug.log
++
++LAST=
++TOLD=
++while true; do
++    if [ -z "$TOLD" ]; then
++        LIVE=$(live_project)
++        if [ -n "$LIVE" ] && [ "$LIVE" != "$PROJECT" ]; then
++            PROJECT=$LIVE
++        fi
++    fi
++    OUT=$(build)
++    if [ "$OUT" != "$LAST" ]; then
++        printf '%s\n' "$OUT"
++        LAST=$OUT
++    fi
++    # A message, or POLL quiet seconds, looks again. The app closing stdin
++    # ends the script. bash 3.2 returns 1 for both a timeout and the end of
++    # input, so a `read` that failed before its timeout means the end.
++    started=$SECONDS
++    if IFS= read -r -t "$POLL" message; then
++        project_of "$message"
++        TOLD=1
++    else
++        status=$?
++        if [ "$status" -le 128 ] && [ $((SECONDS - started)) -lt "$((POLL - 1))" ]; then
++            exit 0
++        fi
++    fi
++done
+diff --git a/crates/sheprd-gpui/moonframe/app/providers/gitgraph/provider.toml b/crates/sheprd-gpui/moonframe/app/providers/gitgraph/provider.toml
+new file mode 100644
+index 000000000..758a64670
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/app/providers/gitgraph/provider.toml
+@@ -0,0 +1,6 @@
++# The focused repository's recent commits, shared as `app.gitgraph`, for the
++# right pane's graph. The git built into this build is left out, so this runs
++# `git log` with your access, as the project the user works in moves.
++command = ["bash", "gitgraph.sh"]
++kind    = "process"
++publish = "latest"
+diff --git a/crates/sheprd-gpui/moonframe/app/providers/material/material.py b/crates/sheprd-gpui/moonframe/app/providers/material/material.py
+new file mode 100644
+index 000000000..c0548072f
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/app/providers/material/material.py
+@@ -0,0 +1,99 @@
++#!/usr/bin/env python3
++"""Publishes the available Material Icon Theme files and folder styles.
++
++The installed pack lives under `~/.config/sheprd/material/`. Copy its
++images into Moonframe's permitted cache before publishing their names.
++"""
++
++import json
++import os
++import select
++import shutil
++import sys
++from functools import lru_cache
++from pathlib import Path
++
++HOME = Path(os.path.expanduser("~"))
++PACK = HOME / ".config" / "sheprd" / "material"
++CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "sheprd-moonframe" / "images" / "material"
++
++
++def cache_icon(icon: Path) -> bool:
++    dest = CACHE / icon.name
++    try:
++        size = icon.stat().st_size
++        if not dest.is_file() or dest.stat().st_size != size:
++            shutil.copyfile(icon, dest)
++    except OSError:
++        return False
++    return True
++
++
++def sync() -> dict[str, bool]:
++    try:
++        CACHE.mkdir(parents=True, exist_ok=True)
++    except OSError:
++        return {}
++    return {icon.name: True for icon in (PACK / "png").glob("*.png") if cache_icon(icon)}
++
++
++def folder_theme():
++    try:
++        theme = json.loads((PACK / "material-icons.json").read_text(encoding="utf-8"))
++        CACHE.mkdir(parents=True, exist_ok=True)
++    except (OSError, ValueError):
++        return None
++    if not isinstance(theme, dict):
++        return None
++
++    @lru_cache(maxsize=None)
++    def asset(stem):
++        if not stem or Path(stem).name != stem:
++            return None
++        for directory, extension in (("png", ".png"), ("icons", ".svg")):
++            icon = PACK / directory / (stem + extension)
++            if cache_icon(icon):
++                return icon.name
++        return None
++
++    def pair(closed, opened):
++        return tuple(asset(stem) if isinstance(stem, str) else None for stem in (closed, opened))
++
++    closed = theme.get("folderNames")
++    opened = theme.get("folderNamesExpanded")
++    closed = closed if isinstance(closed, dict) else {}
++    opened = opened if isinstance(opened, dict) else {}
++    names, styles, indices = {}, [], {}
++    # Thousands of names share a few hundred pairs. Publish each pair once.
++    for name in closed.keys() | opened.keys():
++        style = pair(closed.get(name), opened.get(name))
++        if any(style):
++            if style not in indices:
++                styles.append(style)
++                indices[style] = len(styles)
++            names[name.lower()] = indices[style]
++    return {
++        "names": names,
++        "styles": styles,
++        "default": pair(theme.get("folder"), theme.get("folderExpanded")),
++        "root": pair(theme.get("rootFolder"), theme.get("rootFolderExpanded")),
++    }
++
++
++def main() -> None:
++    folders = folder_theme()
++    previous = None
++    while True:
++        icons = sync()
++        if icons != previous:
++            print(json.dumps({"dir": str(CACHE), "icons": icons, "folders": folders}), flush=True)
++            previous = icons
++        ready, _, _ = select.select([sys.stdin], [], [], 10.0)
++        if ready:
++            line = sys.stdin.readline()
++            if line == "":
++                return
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/crates/sheprd-gpui/moonframe/app/providers/material/provider.toml b/crates/sheprd-gpui/moonframe/app/providers/material/provider.toml
+new file mode 100644
+index 000000000..77c6bc5f8
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/app/providers/material/provider.toml
+@@ -0,0 +1,4 @@
++# File icons and folder styles from the installed Material Icon Theme.
++command = ["python3", "material.py"]
++kind    = "process"
++publish = "latest"
+diff --git a/crates/sheprd-gpui/moonframe/app/providers/repositories/provider.toml b/crates/sheprd-gpui/moonframe/app/providers/repositories/provider.toml
+new file mode 100644
+index 000000000..31e8df649
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/app/providers/repositories/provider.toml
+@@ -0,0 +1,4 @@
++# Local repositories and the selected checkout's details, as app.repositories.
++command = ["python3", "repositories.py"]
++kind    = "process"
++publish = "latest"
+diff --git a/crates/sheprd-gpui/moonframe/app/providers/repositories/repositories.py b/crates/sheprd-gpui/moonframe/app/providers/repositories/repositories.py
+new file mode 100644
+index 000000000..8cc47e41b
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/app/providers/repositories/repositories.py
+@@ -0,0 +1,184 @@
++"""Read local Git checkouts for the Details pane, without changing their index."""
++
++import json
++import os
++import selectors
++import subprocess
++import sys
++import time
++from collections import deque
++from urllib.parse import quote
++
++POLL = 3
++SCAN_INTERVAL = 12
++MAX_DIRS = 3000
++MAX_DEPTH = 5
++MAX_REPOS = 24
++SKIP = {"node_modules", "target", "build", "dist", "DerivedData", "__pycache__"}
++
++
++def git(path, *args):
++    try:
++        result = subprocess.run(
++            ["git", "--no-optional-locks", "-C", path, *args],
++            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2,
++            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
++        )
++        if result.returncode == 0:
++            return result.stdout.decode("utf-8", errors="replace")
++    except (OSError, subprocess.TimeoutExpired):
++        pass
++    return None
++
++
++def discover(scope):
++    """Use an enclosing checkout or look beneath a plain project folder."""
++    if not scope or not os.path.isdir(scope):
++        return [], False
++    path = os.path.realpath(scope)
++    top = git(path, "rev-parse", "--show-toplevel")
++    if top:
++        return [(top.rstrip("\n"), os.path.basename(top.rstrip("\n")))], False
++    found = []
++    queue = deque([(path, 0)])
++    visited = 0
++    while queue and visited < MAX_DIRS and len(found) < MAX_REPOS:
++        folder, depth = queue.popleft()
++        visited += 1
++        if os.path.lexists(os.path.join(folder, ".git")):
++            top = git(folder, "rev-parse", "--show-toplevel")
++            if top and top.rstrip("\n") == folder:
++                found.append((folder, os.path.relpath(folder, path)))
++                continue
++        if depth == MAX_DEPTH:
++            continue
++        try:
++            with os.scandir(folder) as entries:
++                children = sorted(
++                    entry.path for entry in entries
++                    if not entry.name.startswith(".") and entry.name not in SKIP
++                    and entry.is_dir(follow_symlinks=False)
++                )
++        except OSError:
++            continue
++        queue.extend((child, depth + 1) for child in children[:max(0, MAX_DIRS - visited)])
++    return found, bool(queue)
++
++
++def status(path):
++    raw = git(path, "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=normal", "--no-renames")
++    if raw is None:
++        return {"branch": "", "dirty": False, "error": True, "count": 0}, []
++    header, *entries = raw.rstrip("\0").split("\0")
++    branch = header.removeprefix("## ")
++    if branch == "HEAD (no branch)":
++        branch = "Detached HEAD"
++    else:
++        branch = branch.removeprefix("No commits yet on ").split("...", 1)[0]
++    changes = [(entry[:2].strip(), entry[3:]) for entry in entries if len(entry) >= 4]
++    return {"branch": branch, "dirty": bool(changes), "count": len(changes)}, changes
++
++
++def details(path, changes):
++    # -z preserves spaces, tabs and newlines in file names. Show staged files in
++    # an unborn branch too, where HEAD does not exist yet.
++    diff = git(path, "diff", "--numstat", "-z", "--no-renames", "HEAD", "--")
++    if diff is None:
++        diff = git(path, "diff", "--cached", "--numstat", "-z", "--no-renames", "--")
++    stat = {}
++    for entry in (diff or "").split("\0"):
++        fields = entry.split("\t", 2)
++        if len(fields) == 3:
++            added, removed, name = fields
++            stat[name] = (added, removed)
++    rows = []
++    for letter, name in changes[:200]:
++        added, removed = stat.get(name, ("0", "0"))
++        rows.append({"path": name, "status": letter, "added": added, "removed": removed})
++    log = git(path, "log", "-80", "-z", "--format=%H%x00%h%x00%P%x00%s%x00%an%x00%D")
++    commits = []
++    fields = iter((log or "").split("\0"))
++    for sha, short, parents, subject, author, refs in zip(*[fields] * 6):
++        refs = [ref.removeprefix("HEAD -> ").removeprefix("tag: ")
++                for ref in refs.split(", ") if ref and ref != "origin/HEAD"]
++        commits.append(dict(sha=sha, short=short, parents=parents.split(), subject=subject,
++                            author=author, refs=refs))
++    remotes = (git(path, "remote") or "").splitlines()
++    remote_name = "origin" if "origin" in remotes else next(iter(remotes), None)
++    remote = (git(path, "remote", "get-url", remote_name) or "").strip() if remote_name else ""
++    github = ""
++    for prefix in ("git@github.com:", "ssh://git@github.com/", "https://github.com/",
++                   "http://github.com/", "git://github.com/"):
++        if remote.startswith(prefix):
++            parts = remote[len(prefix):].removesuffix(".git").strip("/").split("/")
++            if len(parts) == 2 and all(part and part not in (".", "..") for part in parts):
++                github = "https://github.com/" + "/".join(quote(part, safe="") for part in parts)
++            break
++    return {"changes": rows, "commits": commits, "github": github,
++            "added": sum(int(a) for a, _ in stat.values() if a.isdecimal()),
++            "removed": sum(int(r) for _, r in stat.values() if r.isdecimal())}
++
++
++def snapshot(scope, wanted, repos, limited):
++    selected = wanted if any(path == wanted for path, _ in repos) else (repos[0][0] if repos else None)
++    summaries = []
++    active = None
++    for path, name in repos:
++        summary, changes = status(path)
++        summaries.append({"path": path, "name": name, **summary})
++        if path == selected:
++            active = {**summaries[-1], **details(path, changes)}
++    return {"scope": scope, "repos": summaries, "selected": active, "limited": limited}
++
++
++def request(line):
++    try:
++        msg = json.loads(line)
++    except (ValueError, UnicodeError):
++        return None
++    if not isinstance(msg, dict):
++        return None
++    msg = msg.get("message", msg.get("msg", msg))
++    if not isinstance(msg, dict) or not isinstance(msg.get("git_scope"), str):
++        return None
++    scope = msg["git_scope"]
++    if scope and (not os.path.isabs(scope) or "\0" in scope):
++        return None
++    return scope, msg.get("repository")
++
++
++def main():
++    scope, wanted, last = "", None, None
++    repos, limited = [], False
++    next_scan = 0
++    # Use an unbuffered fd with select: several messages can arrive at once.
++    with selectors.DefaultSelector() as selector:
++        selector.register(sys.stdin, selectors.EVENT_READ)
++        pending = b""
++        while True:
++            if time.monotonic() >= next_scan:
++                repos, limited = discover(scope)
++                next_scan = time.monotonic() + SCAN_INTERVAL
++            payload = json.dumps(snapshot(scope, wanted, repos, limited))
++            if payload != last:
++                print(payload, flush=True)
++                last = payload
++            deadline = time.monotonic() + POLL
++            while selector.select(max(0, deadline - time.monotonic())):
++                data = os.read(sys.stdin.fileno(), 65536)
++                if not data:
++                    return
++                pending += data
++                *lines, pending = pending.split(b"\n")
++                latest = next((parsed for line in reversed(lines) if (parsed := request(line)) is not None), None)
++                if latest is not None and latest != (scope, wanted):
++                    if latest[0] != scope:
++                        next_scan = 0
++                    scope, wanted = latest
++                    break
++                if time.monotonic() >= deadline:
++                    break
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/crates/sheprd-gpui/moonframe/tests/repositories.py b/crates/sheprd-gpui/moonframe/tests/repositories.py
+new file mode 100644
+index 000000000..4092d0148
+--- /dev/null
++++ b/crates/sheprd-gpui/moonframe/tests/repositories.py
+@@ -0,0 +1,66 @@
++"""Exercise the process provider against real, disposable checkouts."""
++
++import json
++from pathlib import Path
++import selectors
++import subprocess
++import sys
++import tempfile
++import unittest
++
++PROVIDER = Path(__file__).resolve().parents[1] / "app/providers/repositories/repositories.py"
++
++
++class RepositoryProviderTest(unittest.TestCase):
++    def test_switch_between_three_checkouts(self):
++        with tempfile.TemporaryDirectory() as directory:
++            folder = Path(directory).resolve()
++            project = folder / 'project "suite"'
++            outside = folder / "outside"
++            for repo in (project / "chrome", project / "desktop" / "macOS",
++                         project / "linux", outside):
++                repo.mkdir(parents=True)
++                subprocess.run(["git", "init", "-q", "-b", repo.name, repo], check=True)
++                subprocess.run(["git", "-C", repo, "-c", "user.name=Fixture",
++                                "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
++                                "commit", "-qm", f"{repo.name} initial", "--allow-empty"], check=True)
++            (project / "external").symlink_to(outside, target_is_directory=True)
++            path = project / "desktop" / "macOS" / "new tab\tfile.txt"
++            path.write_text("test\n")
++            subprocess.run(["git", "-C", path.parent, "add", "--", path.name], check=True)
++            with subprocess.Popen([sys.executable, str(PROVIDER)], stdin=subprocess.PIPE,
++                                  stdout=subprocess.PIPE, text=True) as provider, selectors.DefaultSelector() as watch:
++                reader, writer = provider.stdout, provider.stdin
++                assert reader is not None and writer is not None
++                watch.register(reader, selectors.EVENT_READ)
++
++                def read():
++                    self.assertTrue(watch.select(5), "provider did not publish")
++                    return json.loads(reader.readline())
++
++                def send(scope, repository=None):
++                    writer.write(json.dumps({"from": "details", "message": {
++                        "git_scope": str(scope), "repository": repository,
++                    }}) + "\n")
++                    writer.flush()
++                    return read()
++
++                try:
++                    self.assertEqual(read()["repos"], [])
++                    initial = send(project, str(outside))
++                    self.assertEqual({repo["name"] for repo in initial["repos"]}, {"chrome", "desktop/macOS", "linux"})
++                    self.assertEqual(initial["selected"]["path"], str(project / "chrome"))
++                    current = send(project, str(path.parent))
++                    self.assertEqual(current["selected"]["branch"], "macOS")
++                    self.assertEqual(current["selected"]["changes"], [{"path": path.name, "status": "A", "added": "1", "removed": "0"}])
++                    self.assertEqual(current["selected"]["commits"][0]["subject"], "macOS initial")
++                    checkout = send(project / "linux")
++                    self.assertEqual(len(checkout["repos"]), 1)
++                    self.assertEqual(checkout["selected"]["changes"], [])
++                finally:
++                    writer.close()
++                    provider.wait(timeout=5)
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -1,0 +1,2292 @@
+diff --git a/crates/sheprd-gpui/locales/en-US/worktree-popover.ftl b/crates/sheprd-gpui/locales/en-US/worktree-popover.ftl
+index 823a0f822..cb0fd34a9 100644
+--- a/crates/sheprd-gpui/locales/en-US/worktree-popover.ftl
++++ b/crates/sheprd-gpui/locales/en-US/worktree-popover.ftl
+@@ -12,6 +12,7 @@ worktree-popover-unmute-button = Unmute
+ worktree-popover-fan-out = Fan out prompt...
+ # Opens the comparison of a fan-out already launched.
+ worktree-popover-fan-out-comparison = Fan-out comparison...
++worktree-popover-remove-project = Remove from list
+ worktree-popover-rename = Rename
+ # Focuses the copy this workspace was teleported to.
+ worktree-popover-go-to-teleported = Go to teleported copy
+@@ -26,6 +27,8 @@ worktree-popover-checkpoints = Checkpoints...
+ worktree-popover-note = Note...
+ worktree-popover-orchestrator = Issues and pull requests
+ worktree-popover-open-worktree = Open worktree...
++worktree-popover-reveal-in-finder = Reveal in Finder
++worktree-popover-reveal-in-file-manager = Reveal in File Manager
+ worktree-popover-sandbox-images = Build sandbox images
+ worktree-popover-run-script = Run script
+ worktree-popover-run-setup-script = Run setup script
+diff --git a/crates/sheprd-gpui/src/browser/store.rs b/crates/sheprd-gpui/src/browser/store.rs
+index e90f2eb2c..4260fe717 100644
+--- a/crates/sheprd-gpui/src/browser/store.rs
++++ b/crates/sheprd-gpui/src/browser/store.rs
+@@ -7,8 +7,10 @@ use crate::{reorder::Beside, state_file};
+ use gpui::{App, Global};
+ use serde::{Deserialize, Serialize};
+ use sheprd_session::SavedWorkspace;
++use std::collections::HashSet;
+ use std::path::PathBuf;
+ 
++mod closed_projects;
+ mod kept;
+ pub(crate) mod spaces;
+ 
+@@ -219,11 +221,90 @@ struct Saved {
+     synced: std::collections::BTreeMap<String, spaces::Synced>,
+ }
+ 
++/// A project path retained in Spaces after Herdr 1 closes its last tab.
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++pub(crate) struct ClosedProject {
++    pub(crate) id: String,
++    pub(crate) scope: String,
++    pub(crate) cwd: String,
++    pub(crate) label: String,
++    #[serde(default)]
++    pub(crate) custom_label: bool,
++    pub(crate) branch: Option<String>,
++    #[serde(default)]
++    pub(crate) worktree: Option<ClosedProjectWorktree>,
++}
++
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++pub(crate) struct ClosedProjectWorktree {
++    pub(crate) key: String,
++    pub(crate) label: String,
++    pub(crate) linked: bool,
++}
++
++impl ClosedProject {
++    fn valid(&self) -> bool {
++        !self.id.is_empty()
++            && self.id.len() <= 256
++            && self
++                .id
++                .strip_prefix("closed-project-")
++                .is_some_and(|suffix| suffix.parse::<u64>().is_ok())
++            && !self.scope.is_empty()
++            && self.scope.len() <= 1024
++            && !self.scope.chars().any(char::is_control)
++            && !self.cwd.is_empty()
++            && self.cwd.len() <= sheprd_session::saved::MAX_CWD_BYTES
++            && std::path::Path::new(&self.cwd).is_absolute()
++            && !self.cwd.chars().any(char::is_control)
++            && !self.label.is_empty()
++            && self.label.chars().count() <= sheprd_session::saved::MAX_LABEL_CHARS
++            && !self.label.chars().any(char::is_control)
++            && self.branch.as_ref().is_none_or(|branch| {
++                !branch.is_empty() && branch.len() <= 1024 && !branch.chars().any(char::is_control)
++            })
++            && self.worktree.as_ref().is_none_or(|tree| {
++                !tree.key.is_empty()
++                    && tree.key.len() <= 8192
++                    && !tree.key.chars().any(char::is_control)
++                    && !tree.label.is_empty()
++                    && tree.label.chars().count() <= sheprd_session::saved::MAX_LABEL_CHARS
++                    && !tree.label.chars().any(char::is_control)
++            })
++    }
++
++    pub(crate) fn workspace(&self) -> sheprd_session::Workspace {
++        sheprd_session::Workspace {
++            ahead_behind: None,
++            branch: self.branch.clone(),
++            cwd: self.cwd.clone(),
++            custom_label: self.custom_label,
++            id: self.id.clone(),
++            keeper: sheprd_session::Keeper::Herdr1,
++            label: self.label.clone(),
++            status: sheprd_client::protocol::AgentStatus::Idle,
++            tabs: Vec::new(),
++            tokens: Vec::new(),
++            worktree: self.worktree.as_ref().map(|tree| sheprd_session::Worktree {
++                key: tree.key.clone(),
++                label: tree.label.clone(),
++                linked: tree.linked,
++            }),
++        }
++    }
++}
++
+ #[derive(Default)]
+ pub(crate) struct Store {
+     tabs: Vec<Tab>,
+     /// Herdr 2 workspaces, in the user's order (`kept.rs`).
+     pub(super) workspaces: Vec<SavedWorkspace>,
++    /// Herdr 1 projects preserved after their final tab closes.
++    pub(super) closed_projects: Vec<ClosedProject>,
++    /// Closes asked for from a menu: their folders never come back as rows.
++    pub(super) suppressed: HashSet<(String, String)>,
++    closed_project_writer: Option<state_file::Writer<closed_projects::Saved>>,
++    _closed_project_owner: Option<std::fs::File>,
+     next: u64,
+     /// Tabs taken out because a core's shared document dropped them, whose
+     /// terminals the client that closed them ends, not a window here.
+@@ -306,7 +387,7 @@ fn own(path: &std::path::Path, wait: std::time::Duration) -> std::io::Result<std
+ 
+ impl Store {
+     pub(crate) fn path() -> Option<PathBuf> {
+-        crate::preferences::state_dir().map(|dir| dir.join("browser-tabs.json"))
++        crate::preferences::state_dir().map(|dir| dir.join("browser-tabs-pk.json"))
+     }
+ 
+     /// Called before starting GPUI, like the window state. A missing or
+@@ -336,6 +417,8 @@ impl Store {
+                 tracing::warn!(%error, "Cannot restore browser tabs");
+                 None
+             });
++        let (projects, project_writer, project_owner) =
++            closed_projects::load(path.as_deref(), OWN_WAIT);
+         let (tabs, workspaces, synced) = saved.map_or_else(Default::default, |saved| {
+             (saved.tabs, saved.workspaces, saved.synced)
+         });
+@@ -350,6 +433,9 @@ impl Store {
+         );
+         let mut store = Self::with_tabs(tabs, writer);
+         store.workspaces = workspaces;
++        store.closed_projects = projects;
++        store.closed_project_writer = project_writer;
++        store._closed_project_owner = project_owner;
+         store.synced = synced;
+         store._owner = owner;
+         Ok(store)
+@@ -364,6 +450,10 @@ impl Store {
+             _owner: None,
+             tabs,
+             workspaces: Vec::new(),
++            closed_projects: Vec::new(),
++            closed_project_writer: None,
++            suppressed: HashSet::new(),
++            _closed_project_owner: None,
+             next,
+             dropped: Default::default(),
+             synced: Default::default(),
+@@ -380,10 +470,14 @@ impl Store {
+             let store = cx.global_mut::<Self>();
+             store.quitting = true;
+             let writer = store.writer.take();
++            let project_writer = store.closed_project_writer.take();
+             cx.background_executor().spawn(async move {
+                 if let Some(writer) = writer {
+                     writer.finish();
+                 }
++                if let Some(writer) = project_writer {
++                    writer.finish();
++                }
+             })
+         })
+         .detach();
+diff --git a/crates/sheprd-gpui/src/browser/store/closed_projects.rs b/crates/sheprd-gpui/src/browser/store/closed_projects.rs
+new file mode 100644
+index 000000000..b36d30e8d
+--- /dev/null
++++ b/crates/sheprd-gpui/src/browser/store/closed_projects.rs
+@@ -0,0 +1,197 @@
++//! Herdr 1 removes a workspace when its last tab closes. Keep the folder and
++//! enough Git identity to show it in Spaces after it closes again.
++
++use super::{ClosedProject, ClosedProjectWorktree, Scope, Store};
++use crate::state_file;
++use serde::{Deserialize, Serialize};
++use sheprd_session::Workspace;
++use std::path::Path;
++
++pub(super) const MAX_CLOSED_PROJECTS: usize = 128;
++pub(super) const MAX_CLOSED_PROJECT_FILE_BYTES: u64 = 8 * 1024 * 1024;
++const PREFIX: &str = "closed-project-";
++
++fn path_for_tabs(tabs: &Path) -> std::path::PathBuf {
++    let name = if tabs
++        .file_name()
++        .is_some_and(|name| name == "browser-tabs-pk.json")
++    {
++        "closed-projects-pk.json"
++    } else {
++        "closed-projects.json"
++    };
++    tabs.with_file_name(name)
++}
++
++#[derive(Deserialize, Serialize)]
++pub(super) struct Saved {
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub(super) projects: Vec<ClosedProject>,
++}
++
++pub(super) fn load(
++    tabs_path: Option<&Path>,
++    wait: std::time::Duration,
++) -> (
++    Vec<ClosedProject>,
++    Option<state_file::Writer<Saved>>,
++    Option<std::fs::File>,
++) {
++    let Some(path) = tabs_path.map(path_for_tabs) else {
++        return (Vec::new(), None, None);
++    };
++    let owner = match super::own(&path, wait) {
++        Ok(owner) => owner,
++        Err(error) => {
++            tracing::warn!(%error, "Cannot own closed projects");
++            return (Vec::new(), None, None);
++        }
++    };
++    let projects = state_file::read(&path, MAX_CLOSED_PROJECT_FILE_BYTES)
++        .ok()
++        .flatten()
++        .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
++        .map(|mut saved| {
++            saved.projects.retain(ClosedProject::valid);
++            saved.projects.truncate(MAX_CLOSED_PROJECTS);
++            saved.projects
++        })
++        .unwrap_or_default();
++    let writer = state_file::Writer::start("closed-projects", path).ok();
++    (projects, writer, Some(owner))
++}
++
++#[cfg(test)]
++mod path_tests {
++    use super::path_for_tabs;
++    use std::path::Path;
++
++    #[test]
++    fn pk_and_official_closed_projects_use_separate_files() {
++        assert_eq!(
++            path_for_tabs(Path::new("/state/browser-tabs.json")),
++            Path::new("/state/closed-projects.json")
++        );
++        assert_eq!(
++            path_for_tabs(Path::new("/state/browser-tabs-pk.json")),
++            Path::new("/state/closed-projects-pk.json")
++        );
++    }
++}
++
++impl Store {
++    /// Projects retained for a daemon, in the order their final tabs closed.
++    pub(crate) fn closed_projects<'a>(
++        &'a self,
++        scope: &'a Scope,
++    ) -> impl Iterator<Item = &'a ClosedProject> + 'a {
++        self.closed_projects
++            .iter()
++            .filter(move |project| project.scope == scope.as_str())
++    }
++
++    /// A retained project by its synthetic sidebar ID.
++    pub(crate) fn closed_project(&self, scope: &Scope, id: &str) -> Option<&ClosedProject> {
++        self.closed_projects
++            .iter()
++            .find(|project| project.scope == scope.as_str() && project.id == id)
++    }
++
++    /// Retains a local Herdr workspace after its last terminal tab closes.
++    pub(crate) fn remember_closed_project(&mut self, scope: &Scope, workspace: &Workspace) {
++        if self
++            .suppressed
++            .remove(&(scope.as_str().to_owned(), workspace.cwd.clone()))
++        {
++            return;
++        }
++        if workspace.cwd.is_empty()
++            || workspace.cwd.len() > sheprd_session::saved::MAX_CWD_BYTES
++            || !Path::new(&workspace.cwd).is_absolute()
++        {
++            return;
++        }
++        let existing = self
++            .closed_projects
++            .iter()
++            .position(|project| project.scope == scope.as_str() && project.cwd == workspace.cwd);
++        let id = existing.map_or_else(
++            || self.next_closed_project_id(),
++            |at| self.closed_projects[at].id.clone(),
++        );
++        let closed = ClosedProject {
++            id,
++            scope: scope.as_str().to_owned(),
++            cwd: workspace.cwd.clone(),
++            label: workspace.label.clone(),
++            custom_label: workspace.custom_label,
++            branch: workspace.branch.clone(),
++            worktree: workspace
++                .worktree
++                .as_ref()
++                .map(|tree| ClosedProjectWorktree {
++                    key: tree.key.clone(),
++                    label: tree.label.clone(),
++                    linked: tree.linked,
++                }),
++        };
++        if !closed.valid() {
++            return;
++        }
++        if let Some(at) = existing {
++            self.closed_projects.remove(at);
++        } else if self.closed_projects.len() >= MAX_CLOSED_PROJECTS {
++            self.closed_projects.remove(0);
++        }
++        self.closed_projects.push(closed);
++        self.persist_closed_projects();
++    }
++
++    /// Forgets a retained project by its sidebar id, so its row leaves.
++    pub(crate) fn forget_closed_project(&mut self, scope: &Scope, id: &str) -> bool {
++        let Some(at) = self
++            .closed_projects
++            .iter()
++            .position(|project| project.scope == scope.as_str() && project.id == id)
++        else {
++            return false;
++        };
++        self.closed_projects.remove(at);
++        self.persist_closed_projects();
++        true
++    }
++
++    /// Forgets the retained project of a folder and keeps the close in
++    /// flight from remembering it again: an explicit close leaves no row.
++    pub(crate) fn forget_closed_project_path(&mut self, scope: &Scope, cwd: &str) {
++        let before = self.closed_projects.len();
++        self.closed_projects
++            .retain(|project| project.scope != scope.as_str() || project.cwd != cwd);
++        self.suppressed
++            .insert((scope.as_str().to_owned(), cwd.to_owned()));
++        if self.closed_projects.len() != before {
++            self.persist_closed_projects();
++        }
++    }
++
++    fn persist_closed_projects(&self) {
++        if !self.quitting
++            && let Some(writer) = &self.closed_project_writer
++        {
++            writer.save(Saved {
++                projects: self.closed_projects.clone(),
++            });
++        }
++    }
++
++    fn next_closed_project_id(&self) -> String {
++        let next = self
++            .closed_projects
++            .iter()
++            .filter_map(|project| project.id.strip_prefix(PREFIX)?.parse::<u64>().ok())
++            .max()
++            .unwrap_or(0)
++            + 1;
++        format!("{PREFIX}{next}")
++    }
++}
+diff --git a/crates/sheprd-gpui/src/browser/store/tests.rs b/crates/sheprd-gpui/src/browser/store/tests.rs
+index 61ab94ee6..3e13b3eaf 100644
+--- a/crates/sheprd-gpui/src/browser/store/tests.rs
++++ b/crates/sheprd-gpui/src/browser/store/tests.rs
+@@ -1,6 +1,7 @@
+ #![allow(clippy::unwrap_used)]
+ use super::*;
+ 
++mod closed_projects;
+ mod core_terminals;
+ mod editors;
+ mod kept;
+diff --git a/crates/sheprd-gpui/src/browser/store/tests/closed_projects.rs b/crates/sheprd-gpui/src/browser/store/tests/closed_projects.rs
+new file mode 100644
+index 000000000..8fb16354b
+--- /dev/null
++++ b/crates/sheprd-gpui/src/browser/store/tests/closed_projects.rs
+@@ -0,0 +1,138 @@
++use super::*;
++use crate::browser::store::closed_projects::{
++    MAX_CLOSED_PROJECT_FILE_BYTES, MAX_CLOSED_PROJECTS, Saved as SavedClosedProjects,
++};
++use sheprd_session::{Keeper, Workspace, Worktree};
++
++fn workspace(cwd: &str, label: &str) -> Workspace {
++    Workspace {
++        ahead_behind: Some((2, 1)),
++        branch: Some("feature/persist-sidebar-row".into()),
++        cwd: cwd.into(),
++        custom_label: true,
++        id: "w_1".into(),
++        keeper: Keeper::Herdr1,
++        label: label.into(),
++        status: sheprd_client::protocol::AgentStatus::Working,
++        tabs: Vec::new(),
++        tokens: Vec::new(),
++        worktree: Some(Worktree {
++            key: "/work/repo/.git".into(),
++            label: "repo".into(),
++            linked: true,
++        }),
++    }
++}
++
++#[test]
++fn closed_projects_are_scoped_deduplicated_and_persisted() {
++    let scope = Scope::local("/tmp/herdr.sock".as_ref());
++    let other = Scope::endpoint("ssh:box");
++    let mut store = Store::default();
++    store.remember_closed_project(&scope, &workspace("/work/Chrome/project", "Project"));
++    let first = store.closed_projects(&scope).next().unwrap().clone();
++    assert!(store.closed_project(&scope, &first.id).is_some());
++    assert!(store.closed_project(&other, &first.id).is_none());
++
++    store.remember_closed_project(&scope, &workspace("/work/Chrome/project", "Renamed"));
++    assert_eq!(store.closed_projects(&scope).count(), 1);
++    assert_eq!(
++        store.closed_project(&scope, &first.id).unwrap().label,
++        "Renamed"
++    );
++
++    let bytes = serde_json::to_vec(&SavedClosedProjects {
++        projects: store.closed_projects.clone(),
++    })
++    .unwrap();
++    let restored: SavedClosedProjects = serde_json::from_slice(&bytes).unwrap();
++    assert_eq!(restored.projects, store.closed_projects);
++    let displayed = restored.projects[0].workspace();
++    assert_eq!(displayed.cwd, "/work/Chrome/project");
++    assert_eq!(
++        displayed.branch.as_deref(),
++        Some("feature/persist-sidebar-row")
++    );
++    assert_eq!(displayed.worktree.unwrap().key, "/work/repo/.git");
++    assert_eq!(displayed.status, sheprd_client::protocol::AgentStatus::Idle);
++}
++
++#[test]
++fn invalid_closed_projects_are_ignored() {
++    let saved = r#"{"projects":[
++        {"id":"bad","scope":"local","cwd":"/work/project","label":"project"},
++        {"id":"closed-project-1","scope":"local","cwd":"relative","label":"project"},
++        {"id":"closed-project-2","scope":"local","cwd":"/work/project","label":"project"}
++    ]}"#;
++    let mut parsed: SavedClosedProjects = serde_json::from_str(saved).unwrap();
++    parsed.projects.retain(ClosedProject::valid);
++    assert_eq!(parsed.projects.len(), 1);
++    assert_eq!(parsed.projects[0].id, "closed-project-2");
++}
++
++#[test]
++fn the_largest_valid_closed_project_list_fits_the_read_limit() {
++    let scope = "\\".repeat(1024);
++    let temp = std::env::temp_dir().display().to_string();
++    let cwd = format!(
++        "{temp}{}",
++        "\\".repeat(sheprd_session::saved::MAX_CWD_BYTES - temp.len())
++    );
++    let label = "\\".repeat(sheprd_session::saved::MAX_LABEL_CHARS);
++    let branch = "\\".repeat(1024);
++    let key = "\\".repeat(8192);
++    let projects = (0..MAX_CLOSED_PROJECTS)
++        .map(|index| ClosedProject {
++            id: format!("closed-project-{index}"),
++            scope: scope.clone(),
++            cwd: cwd.clone(),
++            label: label.clone(),
++            custom_label: true,
++            branch: Some(branch.clone()),
++            worktree: Some(ClosedProjectWorktree {
++                key: key.clone(),
++                label: label.clone(),
++                linked: true,
++            }),
++        })
++        .collect();
++    let bytes = serde_json::to_vec(&SavedClosedProjects { projects }).unwrap();
++    assert!(bytes.len() as u64 <= MAX_CLOSED_PROJECT_FILE_BYTES);
++}
++
++#[test]
++fn closed_projects_survive_store_reload_in_their_own_state_file() {
++    let directory = tempfile::tempdir().unwrap();
++    let tabs_path = directory.path().join("browser-tabs.json");
++    let scope = Scope::local("/tmp/herdr.sock".as_ref());
++    let mut store = Store::load_at(Some(tabs_path.clone()), std::time::Duration::ZERO).unwrap();
++    store.remember_closed_project(&scope, &workspace("/work/Chrome/project", "Project"));
++    store.closed_project_writer.take().unwrap().finish();
++    store.writer.take().unwrap().finish();
++    drop(store);
++
++    let restored = Store::load_at(Some(tabs_path), std::time::Duration::ZERO).unwrap();
++    assert_eq!(restored.closed_projects(&scope).count(), 1);
++    assert_eq!(
++        restored.closed_projects(&scope).next().unwrap().cwd,
++        "/work/Chrome/project"
++    );
++}
++
++#[test]
++fn an_explicit_close_removes_the_row_for_good() {
++    let scope = Scope::local("/tmp/herdr.sock".as_ref());
++    let mut store = Store::default();
++    store.remember_closed_project(&scope, &workspace("/work/Chrome/project", "Project"));
++    let id = store.closed_projects(&scope).next().unwrap().id.clone();
++    assert!(store.forget_closed_project(&scope, &id));
++    assert_eq!(store.closed_projects(&scope).count(), 0);
++
++    store.forget_closed_project_path(&scope, "/work/Chrome/project");
++    store.remember_closed_project(&scope, &workspace("/work/Chrome/project", "Project"));
++    assert_eq!(
++        store.closed_projects(&scope).count(),
++        0,
++        "a folder closed from its menu never comes back as a row"
++    );
++}
+diff --git a/crates/sheprd-gpui/src/browser/view.rs b/crates/sheprd-gpui/src/browser/view.rs
+index cc7a69046..5a43ea36d 100644
+--- a/crates/sheprd-gpui/src/browser/view.rs
++++ b/crates/sheprd-gpui/src/browser/view.rs
+@@ -80,9 +80,9 @@ pub(crate) struct Browser {
+     /// once its workspace is focused, which is when that folder is known.
+     pub(super) code_folderless: HashSet<TabId>,
+     pub(super) px0: super::px0::Pages,
+-    /// The workspaces of the last snapshot and the boot they came from: one
+-    /// missing from the next snapshot of the same boot was closed.
+-    workspaces: Option<(Scope, String, HashSet<String>)>,
++    /// Workspaces from each endpoint's last snapshot, so closing a project's
++    /// final tab is noticed even while another endpoint is selected.
++    workspaces: HashMap<Scope, (String, HashMap<String, sheprd_session::Workspace>)>,
+     /// The Herdr tabs of the last snapshot, with its boot and revision: one
+     /// missing from the next snapshot of the same boot, in a workspace still
+     /// open, was closed and can be reopened.
+@@ -138,7 +138,7 @@ impl Browser {
+             host_code_servers: HashMap::new(),
+             code_folderless: HashSet::new(),
+             px0: Default::default(),
+-            workspaces: None,
++            workspaces: HashMap::new(),
+             herdr_tabs: None,
+             #[cfg(any(target_os = "macos", windows))]
+             annotations: Annotations::default(),
+@@ -401,56 +401,98 @@ impl SheprdWindow {
+     }
+ 
+     fn forget_closed_workspaces(&mut self, cx: &mut Context<Self>) {
+-        let Some(snapshot) = self.live.snapshot.as_ref() else {
+-            return;
+-        };
+-        let scope = scope(&self.endpoints[self.selected_endpoint]);
+-        let unchanged = self
+-            .browser
+-            .workspaces
+-            .as_ref()
+-            .is_some_and(|(seen_scope, boot, seen)| {
+-                seen_scope == &scope
+-                    && boot == &snapshot.boot_id
+-                    && seen.len() == snapshot.workspaces.len()
+-                    && snapshot
++        let mut closed_workspaces = Vec::new();
++        for (index, endpoint) in self.endpoints.iter().enumerate() {
++            let live = if index == self.selected_endpoint {
++                &self.live
++            } else {
++                &endpoint.live
++            };
++            let Some(snapshot) = live.snapshot.as_ref() else {
++                continue;
++            };
++            let scope = scope(endpoint);
++            let current: HashMap<String, sheprd_session::Workspace> = live
++                .session()
++                .map(|session| {
++                    session
+                         .workspaces
+                         .iter()
+-                        .all(|workspace| seen.contains(&workspace.workspace_id))
+-            });
+-        if unchanged {
+-            return;
++                        .cloned()
++                        .map(|workspace| (workspace.id.clone(), workspace))
++                        .collect()
++                })
++                .unwrap_or_default();
++            // The same boot showing the same workspaces proves nothing new. A
++            // revision alone does not: a snapshot may drop a workspace without
++            // bumping it, and a missing id of the same boot is a close.
++            let unchanged = self
++                .browser
++                .workspaces
++                .get(&scope)
++                .is_some_and(|(boot, seen)| {
++                    boot == &snapshot.boot_id
++                        && seen.len() == current.len()
++                        && current.keys().all(|id| seen.contains_key(id))
++                });
++            if unchanged {
++                // Same workspaces, but their tabs or labels may have moved.
++                if let Some((_, seen)) = self.browser.workspaces.get_mut(&scope) {
++                    *seen = current;
++                }
++                continue;
++            }
++            let previous = self
++                .browser
++                .workspaces
++                .insert(scope.clone(), (snapshot.boot_id.clone(), current.clone()));
++            // A restarted daemon or another session proves nothing was closed.
++            let Some((_, seen)) = previous.filter(|(boot, _)| boot == &snapshot.boot_id) else {
++                continue;
++            };
++            let closed: Vec<sheprd_session::Workspace> = seen
++                .into_iter()
++                .filter_map(|(id, workspace)| (!current.contains_key(&id)).then_some(workspace))
++                .collect();
++            if !closed.is_empty() {
++                let retain_projects = endpoint.id == crate::endpoint::LOCAL
++                    && !endpoint.connection.target.is_remote()
++                    && closed.iter().any(|workspace| !workspace.tabs.is_empty());
++                closed_workspaces.push((scope, closed, retain_projects));
++            }
+         }
+-        let current: HashSet<String> = snapshot
++        let scopes: HashSet<Scope> = self.endpoints.iter().map(scope).collect();
++        self.browser
+             .workspaces
+-            .iter()
+-            .map(|workspace| workspace.workspace_id.clone())
+-            .collect();
+-        let previous = self.browser.workspaces.replace((
+-            scope.clone(),
+-            snapshot.boot_id.clone(),
+-            current.clone(),
+-        ));
+-        // A restarted daemon or another session proves nothing was closed.
+-        let Some((_, _, seen)) = previous
+-            .filter(|(seen_scope, boot, _)| seen_scope == &scope && boot == &snapshot.boot_id)
+-        else {
+-            return;
+-        };
+-        let closed: Vec<String> = seen.difference(&current).cloned().collect();
+-        if closed.is_empty() {
+-            return;
++            .retain(|scope, _| scopes.contains(scope));
++
++        let mut changed = false;
++        for (scope, closed, retain_projects) in closed_workspaces {
++            let closed_ids: Vec<String> = closed
++                .iter()
++                .map(|workspace| workspace.id.clone())
++                .collect();
++            self.browser
++                .layouts
++                .retain(|(saved, workspace), _| saved != &scope || !closed_ids.contains(workspace));
++            self.browser.hidden.forget_workspaces(&scope, &closed_ids);
++            super::Layouts::forget_workspaces(cx, &scope, &closed_ids);
++            if retain_projects {
++                Store::update(cx, |store| {
++                    for workspace in closed.iter().filter(|workspace| !workspace.tabs.is_empty()) {
++                        store.remember_closed_project(&scope, workspace);
++                    }
++                });
++                changed = true;
++            }
++            if store(cx).is_some_and(|store| store.has_workspaces(&scope, &closed_ids)) {
++                Store::update(cx, |store| store.forget_workspaces(&scope, &closed_ids));
++                changed = true;
++            }
+         }
+-        self.browser
+-            .layouts
+-            .retain(|(saved, workspace), _| saved != &scope || !closed.contains(workspace));
+-        self.browser.hidden.forget_workspaces(&scope, &closed);
+-        super::Layouts::forget_workspaces(cx, &scope, &closed);
+-        if !store(cx).is_some_and(|store| store.has_workspaces(&scope, &closed)) {
+-            return;
++        if changed {
++            cx.notify();
+         }
+-        Store::update(cx, |store| store.forget_workspaces(&scope, &closed));
+-        cx.notify();
+     }
+ 
+     #[cfg(any(target_os = "macos", windows))]
+diff --git a/crates/sheprd-gpui/src/browser/view/tests.rs b/crates/sheprd-gpui/src/browser/view/tests.rs
+index fb5db27c6..9a88e7e07 100644
+--- a/crates/sheprd-gpui/src/browser/view/tests.rs
++++ b/crates/sheprd-gpui/src/browser/view/tests.rs
+@@ -1,3 +1,4 @@
++#![allow(clippy::unwrap_used)]
+ #[test]
+ fn long_titles_are_shortened_on_a_character_boundary() {
+     assert_eq!(super::tab_label("Example Domain"), "Example Domain");
+@@ -8,3 +9,106 @@ fn long_titles_are_shortened_on_a_character_boundary() {
+     );
+     assert_eq!(super::tab_label(&"é".repeat(40)).chars().count(), 29);
+ }
++
++#[gpui::test]
++fn a_local_project_survives_its_workspace_closing_from_another_client(
++    cx: &mut gpui::TestAppContext,
++) {
++    let (view, cx) = cx.add_window_view(|window, cx| {
++        let mut view = crate::sidebar::layout_tests::fixture_window(window, cx);
++        let mut snapshot: sheprd_client::protocol::ClientShellSnapshot = serde_json::from_str(
++            include_str!("../../../../sheprd-protocol/tests/fixtures/endpoint-snapshot-v1.json"),
++        )
++        .unwrap();
++        snapshot.workspaces[0].new_workspace_cwd = "/work/Chrome/project".into();
++        snapshot.workspaces[0].label = "project".into();
++        view.live.snapshot = Some(std::sync::Arc::new(snapshot));
++        view
++    });
++    let scope = view.read_with(cx, |view, _| {
++        crate::browser::scope(&view.endpoints[view.selected_endpoint])
++    });
++    cx.update(|_, cx| {
++        view.update(cx, |view, cx| view.forget_closed_workspaces(cx));
++    });
++    cx.update(|_, cx| {
++        crate::browser::Store::update(cx, |store| {
++            assert_eq!(store.closed_projects(&scope).count(), 0);
++        });
++    });
++
++    cx.update(|_, cx| {
++        view.update(cx, |view, cx| {
++            let mut snapshot = (**view.live.snapshot.as_ref().unwrap()).clone();
++            snapshot.revision += 1;
++            snapshot.workspaces.clear();
++            snapshot.tabs.clear();
++            snapshot.panes.clear();
++            view.live.snapshot = Some(std::sync::Arc::new(snapshot));
++            view.forget_closed_workspaces(cx);
++        });
++    });
++    cx.update(|_, cx| {
++        crate::browser::Store::update(cx, |store| {
++            let project = store.closed_projects(&scope).next().unwrap();
++            assert_eq!(project.cwd, "/work/Chrome/project");
++            assert_eq!(project.label, "project");
++        });
++    });
++}
++
++#[gpui::test]
++fn a_local_project_is_retained_while_another_endpoint_is_selected(cx: &mut gpui::TestAppContext) {
++    let (view, cx) = cx.add_window_view(|window, cx| {
++        let mut view = crate::sidebar::layout_tests::fixture_window(window, cx);
++        let mut local: sheprd_client::protocol::ClientShellSnapshot = serde_json::from_str(
++            include_str!("../../../../sheprd-protocol/tests/fixtures/endpoint-snapshot-v1.json"),
++        )
++        .unwrap();
++        local.workspaces[0].new_workspace_cwd = "/work/Chrome/project".into();
++        local.workspaces[0].label = "project".into();
++        view.live.snapshot = Some(std::sync::Arc::new(local.clone()));
++        view.endpoints[0].live.snapshot = Some(std::sync::Arc::new(local));
++
++        let mut remote = crate::endpoint::Endpoint::new(
++            "ssh:test".into(),
++            "Test host".into(),
++            sheprd_client::ConnectTarget::Ssh {
++                target: "test.invalid".into(),
++                session: "default".into(),
++            },
++            true,
++        );
++        remote.never_connect();
++        remote.live.snapshot = Some(std::sync::Arc::new(crate::sidebar::layout_tests::snapshot(
++            1,
++        )));
++        view.endpoints.push(remote);
++        view.selected_endpoint = 1;
++        view.live = view.endpoints[1].live.clone();
++        view
++    });
++    let scope = view.read_with(cx, |view, _| crate::browser::scope(&view.endpoints[0]));
++    cx.update(|_, cx| {
++        view.update(cx, |view, cx| view.forget_closed_workspaces(cx));
++    });
++    cx.update(|_, cx| {
++        view.update(cx, |view, cx| {
++            let mut snapshot = (**view.endpoints[0].live.snapshot.as_ref().unwrap()).clone();
++            snapshot.revision += 1;
++            snapshot.workspaces.clear();
++            snapshot.tabs.clear();
++            snapshot.panes.clear();
++            view.endpoints[0].live.snapshot = Some(std::sync::Arc::new(snapshot));
++            view.forget_closed_workspaces(cx);
++        });
++    });
++    cx.update(|_, cx| {
++        crate::browser::Store::update(cx, |store| {
++            assert_eq!(
++                store.closed_projects(&scope).next().unwrap().cwd,
++                "/work/Chrome/project"
++            );
++        });
++    });
++}
+diff --git a/crates/sheprd-gpui/src/core_terminals/tests/kept_workspaces.rs b/crates/sheprd-gpui/src/core_terminals/tests/kept_workspaces.rs
+index 9ac9cbd25..f389b81c4 100644
+--- a/crates/sheprd-gpui/src/core_terminals/tests/kept_workspaces.rs
++++ b/crates/sheprd-gpui/src/core_terminals/tests/kept_workspaces.rs
+@@ -42,8 +42,8 @@ fn front(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> String {
+ }
+ 
+ fn listed(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Vec<String> {
+-    view.read_with(cx, |view, _| {
+-        view.sidebar_workspaces()
++    view.read_with(cx, |view, cx| {
++        view.sidebar_workspaces(cx)
+             .into_iter()
+             .map(|(_, id)| id)
+             .collect()
+diff --git a/crates/sheprd-gpui/src/core_terminals/view.rs b/crates/sheprd-gpui/src/core_terminals/view.rs
+index 5206366d7..f139bbc2b 100644
+--- a/crates/sheprd-gpui/src/core_terminals/view.rs
++++ b/crates/sheprd-gpui/src/core_terminals/view.rs
+@@ -750,6 +750,9 @@ impl Render for CoreTerminalView {
+             .pad(div())
+             .id(SharedString::from(format!("core-terminal-{}", self.id)))
+             .key_context("CoreTerminal")
++            .when(self.focus.is_focused(window), |root| {
++                root.key_context("CoreTerminal SheprdTerminalInput")
++            })
+             .track_focus(&self.focus)
+             .map(|root| self.accessible(root, window, cx))
+             .flex()
+diff --git a/crates/sheprd-gpui/src/menu/workspace.rs b/crates/sheprd-gpui/src/menu/workspace.rs
+index 6a5b8f7ea..4f5820866 100644
+--- a/crates/sheprd-gpui/src/menu/workspace.rs
++++ b/crates/sheprd-gpui/src/menu/workspace.rs
+@@ -1,6 +1,5 @@
+-//! The workspace a menu row targets: what may be created or deleted on it,
+-//! which sibling workspaces close with it, and the dialogs that carry those
+-//! requests to the daemon and report what came back.
++//! The workspace menu's dialogs and actions: what the window opens for a
++//! target (`target.rs`), and the requests it carries to the daemon.
+ 
+ // i18n: migrated
+ mod dispatch;
+@@ -14,371 +13,22 @@ mod reuse;
+ #[cfg(feature = "cloud")]
+ mod sandbox_images;
+ mod scripts;
++mod target;
+ 
+ pub(super) use kept_worktrees::Ask;
+ #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+ pub(crate) use kept_worktrees::Landing as KeptLanding;
+ pub(crate) use kept_worktrees::{KeptDone, remove_kept_checkout_on};
++pub(crate) use target::WorkspaceTarget;
++pub(super) use target::{
++    NewWorktreeUnavailable, Source, is_main_of, known_worktree, main_checkout,
++};
+ 
+ use super::{Page, WorkspaceAction, WorkspaceMenuAction, state::Deletion};
+-use crate::{SheprdWindow, dialog_input::DialogInput, i18n::fl};
++use crate::{SheprdWindow, dialog_input::DialogInput};
+ use gpui::{prelude::*, *};
+ use popover::Label;
+-use sheprd_client::{
+-    Method,
+-    protocol::{ClientShellSnapshot, ClientShellWorkspace, ClientShellWorktree},
+-};
+-
+-pub(crate) struct WorkspaceTarget {
+-    pub(super) boot_id: String,
+-    pub(super) id: String,
+-    pub(super) label: String,
+-    pub(super) worktree: Option<ClientShellWorktree>,
+-    pub(super) close_members: Vec<String>,
+-    /// Whether linked worktrees of this parent's repository are open, so its
+-    /// row folds a group even when another parent closes on its own.
+-    pub(super) heads_group: bool,
+-    pub(super) branch: Option<String>,
+-    /// The branch a new worktree starts from, when it is not this checkout's
+-    /// `HEAD`: a linked checkout asks its main checkout, the only source the
+-    /// daemon accepts, to branch from the linked checkout's branch instead.
+-    pub(super) base: Option<String>,
+-    /// How worktree requests name the repository to the daemon.
+-    pub(super) source: Source,
+-    /// Who carries out what the menu asks: Herdr 1's daemon, or the app for
+-    /// a workspace it keeps for Herdr 2 (`kept.rs`).
+-    pub(super) keeper: sheprd_session::Keeper,
+-    /// Whether the user muted the workspace's notifications when the menu
+-    /// opened, which picks what the toggle in its header does.
+-    pub(super) muted: bool,
+-}
+-
+-impl WorkspaceTarget {
+-    pub(crate) fn id(&self) -> &str {
+-        &self.id
+-    }
+-
+-    /// Who renames it: Herdr 1's daemon, or the app.
+-    pub(crate) fn keeper(&self) -> sheprd_session::Keeper {
+-        self.keeper
+-    }
+-}
+-
+-/// How a worktree request tells the daemon which repository it is for.
+-#[derive(Clone, Debug, PartialEq, Eq)]
+-pub(super) enum Source {
+-    /// By workspace: the daemon branches the repository it keeps for it.
+-    Workspace,
+-    /// By directory, which the daemon resolves to its repository. Herdr keeps
+-    /// the repository a workspace was first given while its directory, and the
+-    /// label drawn from it, follow the shell: a workspace Teleport opened on
+-    /// one repository whose shell then moved into another would otherwise
+-    /// branch the first one under the second one's name.
+-    Directory(String),
+-    /// A repository's main checkout directory, for a linked checkout whose
+-    /// only open main checkout's shell has wandered off: the daemon refuses
+-    /// a linked checkout as a source. Its Git directory, with the linked
+-    /// checkout's branch, is what lookups read, since the main checkout's
+-    /// reported branch is of the repository its shell moved to.
+-    Repository { root: String, key: String },
+-}
+-
+-impl Source {
+-    fn of(workspace: &ClientShellWorkspace) -> Self {
+-        if left_checkout(workspace) {
+-            Self::Directory(workspace.new_workspace_cwd.clone())
+-        } else {
+-            Self::Workspace
+-        }
+-    }
+-}
+-
+-impl WorkspaceTarget {
+-    pub(super) fn new(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspace) -> Self {
+-        Self {
+-            boot_id: snapshot.boot_id.clone(),
+-            id: workspace.workspace_id.clone(),
+-            label: workspace.label.clone(),
+-            worktree: known_worktree(workspace),
+-            close_members: close_members(snapshot, workspace),
+-            heads_group: heads_group(snapshot, workspace),
+-            branch: workspace.branch.clone(),
+-            base: None,
+-            source: Source::of(workspace),
+-            keeper: sheprd_session::Keeper::Herdr1,
+-            muted: false,
+-        }
+-    }
+-
+-    /// Whether `workspace` is still named the way this target names it. A
+-    /// repository root stands for its main checkout only while that main
+-    /// checkout is still away from it.
+-    pub(super) fn addresses(&self, workspace: &ClientShellWorkspace) -> bool {
+-        match (&self.source, Source::of(workspace)) {
+-            (Source::Repository { .. }, Source::Directory(_)) => true,
+-            (source, current) => *source == current,
+-        }
+-    }
+-
+-    /// The fields naming the repository a worktree request is for.
+-    fn source_params(&self) -> serde_json::Value {
+-        match &self.source {
+-            Source::Workspace => serde_json::json!({"workspace_id": self.id}),
+-            Source::Directory(cwd) | Source::Repository { root: cwd, .. } => {
+-                serde_json::json!({"cwd": cwd})
+-            }
+-        }
+-    }
+-
+-    /// The `worktree.list` that fills this target's dialogs.
+-    pub(super) fn list_params(&self) -> serde_json::Value {
+-        let mut params = self.source_params();
+-        params["trust_repository"] = false.into();
+-        params
+-    }
+-
+-    /// The target a new worktree for `workspace` is created through. A linked
+-    /// checkout resolves to its repository's open main checkout, based on the
+-    /// linked checkout's branch so the new branch starts where it stands.
+-    pub(super) fn for_new_worktree(
+-        snapshot: &ClientShellSnapshot,
+-        workspace: &ClientShellWorkspace,
+-    ) -> Result<Self, NewWorktreeUnavailable> {
+-        let Some(tree) = workspace
+-            .worktree
+-            .as_ref()
+-            .filter(|tree| tree.is_linked_worktree)
+-        else {
+-            let target = Self::new(snapshot, workspace);
+-            return if target.can_create() {
+-                Ok(target)
+-            } else {
+-                Err(NewWorktreeUnavailable::NotGit)
+-            };
+-        };
+-        let branch = workspace
+-            .branch
+-            .clone()
+-            .ok_or(NewWorktreeUnavailable::Detached)?;
+-        let main = main_checkout(snapshot, tree)
+-            .or_else(|| snapshot.workspaces.iter().find(|w| is_main_of(w, tree)))
+-            .ok_or(NewWorktreeUnavailable::MainCheckoutClosed)?;
+-        let mut target = Self {
+-            base: Some(branch),
+-            ..Self::new(snapshot, main)
+-        };
+-        // The linked checkout still names its repository. When the main
+-        // checkout's shell has wandered off, its directory is named instead,
+-        // since the daemon refuses a linked checkout as the source.
+-        if let (Source::Directory(_), Some(root)) =
+-            (&target.source, crate::worktree::checkout_root(&tree.key))
+-        {
+-            target.source = Source::Repository {
+-                root: root.to_owned(),
+-                key: tree.key.clone(),
+-            };
+-        }
+-        Ok(target)
+-    }
+-
+-    /// The ref a new worktree starts from: a full ref, so a tag of the same
+-    /// name cannot shadow the branch.
+-    pub(super) fn base_ref(&self) -> crate::Result<String> {
+-        match &self.base {
+-            Some(branch) => {
+-                crate::worktree::validate_branch(branch)?;
+-                Ok(format!("refs/heads/{branch}"))
+-            }
+-            None => Ok("HEAD".to_owned()),
+-        }
+-    }
+-
+-    /// What the new worktree dialog says it branches from.
+-    pub(super) fn base_label(&self) -> &str {
+-        self.base.as_deref().unwrap_or("HEAD")
+-    }
+-
+-    pub(super) fn can_create(&self) -> bool {
+-        // Like the TUI, accept Git branches before worktree metadata is available.
+-        // A repository root is named by its linked checkout, whatever the
+-        // moved main checkout's directory reports.
+-        (self.worktree.is_some()
+-            || self.branch.is_some()
+-            || matches!(self.source, Source::Repository { .. }))
+-            && !self.can_delete()
+-    }
+-
+-    pub(super) fn can_delete(&self) -> bool {
+-        self.worktree
+-            .as_ref()
+-            .is_some_and(|tree| tree.is_linked_worktree)
+-    }
+-
+-    pub(super) fn validate_repository(&self, snapshot: &ClientShellSnapshot) -> crate::Result<()> {
+-        let workspace = snapshot
+-            .workspaces
+-            .iter()
+-            .find(|workspace| workspace.workspace_id == self.id)
+-            .filter(|_| snapshot.boot_id == self.boot_id)
+-            .ok_or(crate::Error::StaleWorkspace)?;
+-        let worktree = known_worktree(workspace);
+-        let named = match &self.source {
+-            // The main checkout must still be kept for the same repository;
+-            // the branch of the directory its shell moved to is unrelated.
+-            Source::Repository { key, .. } => workspace
+-                .worktree
+-                .as_ref()
+-                .is_some_and(|tree| tree.key == *key && !tree.is_linked_worktree),
+-            _ => worktree.is_some() || workspace.branch.is_some(),
+-        };
+-        if !self.can_create() || !self.addresses(workspace) || self.worktree != worktree || !named {
+-            return Err(crate::Error::WorkspaceRepositoryChanged);
+-        }
+-        Ok(())
+-    }
+-
+-    /// The worktree key this workspace heads, when linked checkouts hang off it.
+-    pub(super) fn group_key(&self) -> Option<&str> {
+-        self.worktree
+-            .as_ref()
+-            .filter(|_| self.heads_group)
+-            .map(|tree| tree.key.as_str())
+-    }
+-
+-    pub(super) fn close_label(&self) -> Label {
+-        if self.close_members.len() > 1 {
+-            Label::CLOSE_GROUP
+-        } else {
+-            Label::CLOSE
+-        }
+-    }
+-
+-    pub(super) fn request(
+-        &self,
+-        snapshot: &ClientShellSnapshot,
+-        action: WorkspaceAction,
+-        text: &str,
+-    ) -> crate::Result<(Method, serde_json::Value)> {
+-        let workspace = snapshot
+-            .workspaces
+-            .iter()
+-            .find(|w| w.workspace_id == self.id)
+-            .filter(|_| snapshot.boot_id == self.boot_id)
+-            .ok_or(crate::Error::StaleWorkspace)?;
+-        let params = match action {
+-            WorkspaceAction::Rename => {
+-                let label = text.trim();
+-                if label.is_empty() {
+-                    return Err(crate::Error::EmptyWorkspaceLabel);
+-                }
+-                (
+-                    Method::WorkspaceRename,
+-                    serde_json::json!({"workspace_id": self.id, "label": label}),
+-                )
+-            }
+-            WorkspaceAction::Close => {
+-                if self.worktree != known_worktree(workspace)
+-                    || self.close_members != close_members(snapshot, workspace)
+-                {
+-                    return Err(crate::Error::WorkspaceGroupChanged);
+-                }
+-                // The daemon closes every checkout of the repository for a
+-                // group close, so a parent beside another parent asks for
+-                // itself alone.
+-                (
+-                    Method::WorkspaceClose,
+-                    serde_json::json!({"workspace_id": self.id, "close_group": self.close_members.len() > 1}),
+-                )
+-            }
+-            WorkspaceAction::NewWorktree => {
+-                self.validate_repository(snapshot)?;
+-                let base = self.base_ref()?;
+-                let mut params = self.source_params();
+-                params["base"] = base.into();
+-                params["focus"] = true.into();
+-                params["trust_repository"] = false.into();
+-                if !text.trim().is_empty() {
+-                    crate::worktree::validate_branch(text.trim())?;
+-                    params["branch"] = text.trim().into();
+-                }
+-                (Method::WorktreeCreate, params)
+-            }
+-            WorkspaceAction::OpenWorktree => {
+-                self.validate_repository(snapshot)?;
+-                if text.is_empty() {
+-                    return Err(crate::Error::WorktreeSelection);
+-                }
+-                let mut params = self.source_params();
+-                params["path"] = text.into();
+-                params["focus"] = true.into();
+-                params["trust_repository"] = false.into();
+-                (Method::WorktreeOpen, params)
+-            }
+-            // The label, when there is one, is added by the dialog that knows
+-            // which name it proposed.
+-            WorkspaceAction::NewTab => (
+-                Method::TabCreate,
+-                serde_json::json!({"workspace_id": self.id, "focus": true}),
+-            ),
+-            WorkspaceAction::NewWorkspace => (
+-                Method::WorkspaceCreate,
+-                serde_json::json!({"focus": true, "source_workspace_id": self.id}),
+-            ),
+-            WorkspaceAction::Note => return Err(crate::Error::LocalWorktreeNote),
+-            WorkspaceAction::DeleteWorktree => {
+-                if !self.can_delete() || self.worktree != known_worktree(workspace) {
+-                    return Err(crate::Error::WorkspaceCheckoutChanged);
+-                }
+-                (
+-                    Method::WorktreeRemove,
+-                    serde_json::json!({"workspace_id": self.id, "force": false, "trust_repository": false}),
+-                )
+-            }
+-        };
+-        Ok(params)
+-    }
+-}
+-
+-/// Why the new worktree shortcut found no workspace to branch from.
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-pub(super) enum NewWorktreeUnavailable {
+-    Disconnected,
+-    NoWorkspace,
+-    NotGit,
+-    MainCheckoutClosed,
+-    Detached,
+-}
+-
+-impl NewWorktreeUnavailable {
+-    pub(super) fn message(self) -> String {
+-        match self {
+-            Self::Disconnected => fl!("worktree-popover-new-disconnected"),
+-            Self::NoWorkspace => fl!("worktree-popover-new-no-workspace"),
+-            Self::NotGit => fl!("worktree-popover-not-git"),
+-            Self::MainCheckoutClosed => fl!("worktree-popover-new-main-closed"),
+-            Self::Detached => fl!("worktree-popover-new-detached"),
+-        }
+-    }
+-}
+-
+-/// Whether `workspace` is a main checkout whose directory is no longer inside
+-/// the repository Herdr keeps for it. A linked checkout's own path is not in
+-/// the snapshot, so it is never judged.
+-fn left_checkout(workspace: &ClientShellWorkspace) -> bool {
+-    workspace.worktree.as_ref().is_some_and(|tree| {
+-        !tree.is_linked_worktree
+-            && crate::worktree::left_checkout(&tree.key, &workspace.new_workspace_cwd)
+-    })
+-}
+-
+-/// The repository `workspace` is in, as far as it can be trusted: none for a
+-/// main checkout whose shell has left the repository Herdr keeps for it.
+-pub(super) fn known_worktree(workspace: &ClientShellWorkspace) -> Option<ClientShellWorktree> {
+-    workspace
+-        .worktree
+-        .clone()
+-        .filter(|_| !left_checkout(workspace))
+-}
++use sheprd_client::{Method, protocol::ClientShellSnapshot};
+ 
+ /// The workspace focused when the new worktree shortcut is pressed, once it
+ /// is known to have a source for one.
+@@ -392,28 +42,6 @@ fn new_worktree_source(snapshot: &ClientShellSnapshot) -> Result<String, NewWork
+     Ok(focused.workspace_id.clone())
+ }
+ 
+-/// The open main checkout of `tree`'s repository, through which the daemon
+-/// lists, opens, and creates that repository's worktrees. One whose shell has
+-/// left the repository no longer stands for it.
+-pub(super) fn main_checkout<'a>(
+-    snapshot: &'a ClientShellSnapshot,
+-    tree: &ClientShellWorktree,
+-) -> Option<&'a ClientShellWorkspace> {
+-    snapshot
+-        .workspaces
+-        .iter()
+-        .find(|w| is_main_of(w, tree) && !left_checkout(w))
+-}
+-
+-/// Whether the daemon keeps `workspace` as `tree`'s main checkout, wherever
+-/// its shell is now.
+-pub(super) fn is_main_of(workspace: &ClientShellWorkspace, tree: &ClientShellWorktree) -> bool {
+-    workspace
+-        .worktree
+-        .as_ref()
+-        .is_some_and(|other| other.key == tree.key && !other.is_linked_worktree)
+-}
+-
+ /// The name a new tab dialog proposes: the next number in its workspace, as
+ /// Herdr numbers an unnamed tab.
+ pub(super) fn suggested_tab_name(snapshot: &ClientShellSnapshot, workspace: &str) -> String {
+@@ -444,50 +72,81 @@ pub(super) fn chosen_label<'a>(text: &'a str, suggested: Option<&str>) -> Option
+     (!text.is_empty() && Some(text) != suggested).then_some(text)
+ }
+ 
+-/// The workspaces closing `workspace` closes: its whole group when it is its
+-/// repository's only parent and linked worktrees hang off it, else itself.
+-/// Like the TUI, a parent beside another parent closes alone.
+-fn close_members(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspace) -> Vec<String> {
+-    let alone = || vec![workspace.workspace_id.clone()];
+-    let Some(tree) = workspace
+-        .worktree
+-        .as_ref()
+-        .filter(|tree| !tree.is_linked_worktree)
+-    else {
+-        return alone();
+-    };
+-    let mut members = Vec::new();
+-    for w in &snapshot.workspaces {
+-        match &w.worktree {
+-            Some(other) if other.key == tree.key => {
+-                if w.workspace_id != workspace.workspace_id && !other.is_linked_worktree {
+-                    return alone();
+-                }
+-                members.push(w.workspace_id.clone());
+-            }
+-            _ => {}
++impl SheprdWindow {
++    /// The reveal action and its platform-specific wording, for local paths.
++    fn reveal_item(&self) -> Option<(WorkspaceMenuAction, Label)> {
++        if self.selected_is_remote() {
++            return None;
++        }
++        #[cfg(target_os = "macos")]
++        {
++            Some((
++                WorkspaceMenuAction::RevealInFileManager,
++                Label::REVEAL_IN_FINDER,
++            ))
++        }
++        #[cfg(target_os = "linux")]
++        {
++            Some((
++                WorkspaceMenuAction::RevealInFileManager,
++                Label::REVEAL_IN_FILE_MANAGER,
++            ))
++        }
++        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
++        {
++            None
+         }
+     }
+-    members.sort();
+-    members
+-}
+ 
+-/// Whether `workspace` is a parent with linked worktrees of its repository open.
+-fn heads_group(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspace) -> bool {
+-    workspace
+-        .worktree
+-        .as_ref()
+-        .filter(|tree| !tree.is_linked_worktree)
+-        .is_some_and(|tree| {
+-            snapshot.workspaces.iter().any(|w| {
+-                w.worktree
+-                    .as_ref()
+-                    .is_some_and(|other| other.key == tree.key && other.is_linked_worktree)
+-            })
+-        })
+-}
++    /// Opens the minimal menu for a project row retained after tab closure.
++    pub(crate) fn open_closed_project_menu(
++        &mut self,
++        endpoint: &str,
++        id: &str,
++        anchor: Point<Pixels>,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        if self.menu.page.is_some() {
++            return;
++        }
++        let project = self
++            .endpoints
++            .iter()
++            .find(|host| host.id == endpoint)
++            .and_then(|host| {
++                let scope = crate::browser::scope(host);
++                cx.try_global::<crate::browser::Store>()
++                    .and_then(|store| store.closed_project(&scope, id))
++                    .cloned()
++            });
++        let Some(project) = project else {
++            return;
++        };
++        if !self.select_endpoint(endpoint, cx) || self.reveal_item().is_none() {
++            return;
++        }
++        self.hover = None;
++        self.hover_menu = None;
++        self.menu.reset();
++        self.menu.endpoint_target = (
++            self.selection_epoch,
++            self.endpoints[self.selected_endpoint].generation,
++        );
++        self.menu.target = Some(WorkspaceTarget::retained(
++            project.id,
++            project.label,
++            project.cwd,
++            project.branch,
++        ));
++        self.menu.anchor = anchor;
++        self.menu.page = Some(Page::Workspace);
++        self.menu.opening_right_click = true;
++        self.discard_composition(cx);
++        window.focus(&self.menu.focus, cx);
++        cx.notify();
++    }
+ 
+-impl SheprdWindow {
+     /// The selected endpoint's workspace a workspace menu is open for. A
+     /// hover menu can target a row that is not focused, so the row marks
+     /// itself while the pointer is over the menu instead.
+@@ -652,14 +311,22 @@ impl SheprdWindow {
+     }
+ 
+     /// The actions this workspace offers, in the order the popover shows them
+-    /// and arrow keys walk them: the header's mute toggle, the tile grid row
+-    /// by row (work, then moving or leaving), the plain rows, and the
+-    /// destructive action last.
++    /// and arrow keys walk them: the header's mute toggle and reveal action,
++    /// the tile grid row by row (work, then moving or leaving), the plain
++    /// rows, and the destructive action last.
+     pub(super) fn workspace_items(&self) -> Vec<(WorkspaceMenuAction, Label)> {
+         use WorkspaceMenuAction::Dialog;
+         let Some(target) = &self.menu.target else {
+             return vec![];
+         };
++        if target.retained {
++            let mut items = Vec::new();
++            if let Some(item) = self.reveal_item() {
++                items.push(item);
++            }
++            items.push((WorkspaceMenuAction::RemoveProject, Label::REMOVE_PROJECT));
++            return items;
++        }
+         if target.keeper == sheprd_session::Keeper::App {
+             // Scripts run on the shown host, so only for a workspace it
+             // keeps: remote ones through the host's POSIX shell, including
+@@ -675,6 +342,9 @@ impl SheprdWindow {
+                 self.checkpoint_checkout().is_some(),
+                 self.fan_out_item(),
+             );
++            if let Some(item) = self.reveal_item() {
++                items.insert(1, item);
++            }
+             items.extend(self.teleport_items());
+             return items;
+         }
+@@ -683,6 +353,9 @@ impl SheprdWindow {
+         } else {
+             (WorkspaceMenuAction::Mute, Label::MUTE)
+         }];
++        if let Some(item) = self.reveal_item() {
++            items.push(item);
++        }
+         if target.can_create() || self.linked_new_worktree_target().is_some() {
+             items.push((Dialog(WorkspaceAction::NewWorktree), Label::NEW_WORKTREE));
+         }
+@@ -878,11 +551,7 @@ impl SheprdWindow {
+         if action == WorkspaceAction::Close {
+             use super::workspace_close::CloseCheck;
+             self.menu.close_check = if target.keeper == sheprd_session::Keeper::App {
+-                Some(CloseCheck::start_kept(
+-                    target,
+-                    !self.selected_is_remote(),
+-                    cx,
+-                ))
++                Some(CloseCheck::start_kept(target, !self.selected_is_remote(), cx))
+             } else {
+                 self.live.snapshot.as_ref().map(|snapshot| {
+                     CloseCheck::start(
+@@ -930,6 +599,36 @@ impl SheprdWindow {
+         actions
+     }
+ 
++    /// The rows an explicit close would leave behind: the closed workspaces'
++    /// projects are forgotten and never retained, so the close removes them
++    /// from Spaces. Opening the folder again brings its row back.
++    fn drop_closed_rows(&self, cx: &mut Context<Self>) {
++        let Some(target) = &self.menu.target else {
++            return;
++        };
++        let endpoint = &self.endpoints[self.selected_endpoint];
++        if endpoint.id != crate::endpoint::LOCAL || endpoint.connection.target.is_remote() {
++            return;
++        }
++        let scope = crate::browser::scope(endpoint);
++        let mut cwds: Vec<String> = Vec::new();
++        if let Some(snapshot) = &self.live.snapshot {
++            for workspace in &snapshot.workspaces {
++                if target.close_members.contains(&workspace.workspace_id)
++                    && !workspace.new_workspace_cwd.is_empty()
++                    && !cwds.contains(&workspace.new_workspace_cwd)
++                {
++                    cwds.push(workspace.new_workspace_cwd.clone());
++                }
++            }
++        }
++        crate::browser::Store::update(cx, |store| {
++            for cwd in &cwds {
++                store.forget_closed_project_path(&scope, cwd);
++            }
++        });
++    }
++
+     pub(super) fn activate_workspace_menu(
+         &mut self,
+         action: WorkspaceMenuAction,
+@@ -937,6 +636,17 @@ impl SheprdWindow {
+         cx: &mut Context<Self>,
+     ) {
+         match action {
++            WorkspaceMenuAction::RemoveProject => {
++                if let Some(target) = &self.menu.target {
++                    let endpoint = &self.endpoints[self.selected_endpoint];
++                    let scope = crate::browser::scope(endpoint);
++                    let id = target.id.clone();
++                    crate::browser::Store::update(cx, |store| {
++                        store.forget_closed_project(&scope, &id);
++                    });
++                }
++                self.dismiss_menu(window, cx);
++            }
+             WorkspaceMenuAction::Dialog(action) => self.open_workspace_dialog(action, window, cx),
+             WorkspaceMenuAction::Collapse | WorkspaceMenuAction::Expand => {
+                 self.toggle_selected_group(cx)
+@@ -971,6 +681,20 @@ impl SheprdWindow {
+                     self.open_orchestrator_in(workspace, folder, window, cx);
+                 }
+             }
++            #[cfg(any(target_os = "macos", target_os = "linux"))]
++            WorkspaceMenuAction::RevealInFileManager => {
++                if let Some(target) = &self.menu.target {
++                    let folder = std::path::PathBuf::from(&target.cwd);
++                    // A project's folder may have been removed since its row
++                    // was drawn; launching a file manager at it would only fail.
++                    if folder.is_dir() {
++                        crate::settings_window::reveal_path(folder, cx);
++                    } else {
++                        tracing::warn!("Cannot reveal {}: no such folder", folder.display());
++                    }
++                }
++                self.dismiss_menu(window, cx);
++            }
+         }
+     }
+ }
+diff --git a/crates/sheprd-gpui/src/menu/workspace/kept.rs b/crates/sheprd-gpui/src/menu/workspace/kept.rs
+index 447218a49..fe257dcae 100644
+--- a/crates/sheprd-gpui/src/menu/workspace/kept.rs
++++ b/crates/sheprd-gpui/src/menu/workspace/kept.rs
+@@ -91,6 +91,8 @@ impl WorkspaceTarget {
+             boot_id: String::new(),
+             id: workspace.id.clone(),
+             label: workspace.label.clone(),
++            #[cfg(any(target_os = "macos", target_os = "linux"))]
++            cwd: workspace.cwd.clone(),
+             worktree: workspace.worktree.as_ref().map(|tree| ClientShellWorktree {
+                 key: tree.key.clone(),
+                 label: tree.label.clone(),
+@@ -108,6 +110,7 @@ impl WorkspaceTarget {
+             },
+             keeper: Keeper::App,
+             muted: false,
++            retained: false,
+         }
+     }
+ }
+diff --git a/crates/sheprd-gpui/src/menu/workspace/popover.rs b/crates/sheprd-gpui/src/menu/workspace/popover.rs
+index 86f5f51bc..f37f2e0f5 100644
+--- a/crates/sheprd-gpui/src/menu/workspace/popover.rs
++++ b/crates/sheprd-gpui/src/menu/workspace/popover.rs
+@@ -33,7 +33,13 @@ impl Label {
+     pub(crate) const NOTE: Self = Self::new("worktree-popover-note");
+     pub(crate) const OPEN_WORKTREE: Self = Self::new("worktree-popover-open-worktree");
+     pub(crate) const ORCHESTRATOR: Self = Self::new("worktree-popover-orchestrator");
++    pub(crate) const REMOVE_PROJECT: Self = Self::new("worktree-popover-remove-project");
+     pub(crate) const RENAME: Self = Self::new("worktree-popover-rename");
++    #[cfg(target_os = "linux")]
++    pub(crate) const REVEAL_IN_FILE_MANAGER: Self =
++        Self::new("worktree-popover-reveal-in-file-manager");
++    #[cfg(target_os = "macos")]
++    pub(crate) const REVEAL_IN_FINDER: Self = Self::new("worktree-popover-reveal-in-finder");
+     pub(crate) const RUN_SCRIPT: Self = Self::new("worktree-popover-run-script");
+     pub(crate) const RUN_SETUP_SCRIPT: Self = Self::new("worktree-popover-run-setup-script");
+     pub(crate) const TELEPORT: Self = Self::new("worktree-popover-teleport");
+@@ -208,6 +214,14 @@ impl SheprdWindow {
+     /// short and few, and GPUI caches each shaped line, so measuring them as
+     /// the popover draws costs no more than drawing them.
+     pub(in crate::menu) fn workspace_popover_width(&self, window: &Window, room: Pixels) -> Pixels {
++        if self
++            .menu
++            .target
++            .as_ref()
++            .is_some_and(|target| target.retained)
++        {
++            return px(WIDTH).min(room);
++        }
+         let size = px((self.config.ui.size - 1.).max(8.));
+         let font = self.config.ui.font();
+         let (tiles, _) = layout(&self.workspace_items());
+@@ -238,6 +252,11 @@ impl SheprdWindow {
+         let theme = &self.theme;
+         let font = &self.config.ui;
+         let items = self.workspace_items();
++        let retained = self
++            .menu
++            .target
++            .as_ref()
++            .is_some_and(|target| target.retained);
+         let mut panel = div().flex().flex_col();
+         if let Some(target) = &self.menu.target {
+             let names = div()
+@@ -283,11 +302,19 @@ impl SheprdWindow {
+                     .children(
+                         items
+                             .iter()
+-                            .find(|(action, _)| action.in_header())
+-                            .map(|&(action, label)| self.render_workspace_mute(action, label, cx)),
++                            .filter(|(action, _)| action.in_header() && !retained)
++                            .map(|&(action, label)| {
++                                self.render_workspace_header_action(action, label, cx)
++                            }),
+                     ),
+             );
+         }
++        if retained {
++            for (action, label) in items {
++                panel = panel.child(self.render_workspace_row(action, label, cx));
++            }
++            return panel;
++        }
+         let (tiles, rest) = layout(&items);
+         let mut grid = div()
+             .debug_selector(|| "workspace-menu-tiles".into())
+@@ -388,6 +415,74 @@ impl SheprdWindow {
+             }))
+     }
+ 
++    /// A header control, beside the name: the mute toggle with its word, or a
++    /// square icon for an action whose own row would push the pull request
++    /// card out of a short window. Both stay in the arrow keys' walk.
++    fn render_workspace_header_action(
++        &self,
++        action: WorkspaceMenuAction,
++        label: Label,
++        cx: &mut Context<Self>,
++    ) -> AnyElement {
++        if matches!(
++            action,
++            WorkspaceMenuAction::Mute | WorkspaceMenuAction::Unmute
++        ) {
++            return self
++                .render_workspace_mute(action, label, cx)
++                .into_any_element();
++        }
++        let theme = &self.theme;
++        let selected = Some(action) == self.menu.workspace_selected;
++        let ink = rgb(if selected {
++            theme.foreground
++        } else {
++            theme.muted
++        });
++        let hint = SharedString::from(label.text());
++        let (foreground, surface) = (theme.foreground, theme.surface);
++        // One line of the header tall, so it never makes the header taller.
++        let line = self.config.ui.line_height();
++        div()
++            .id(label.id())
++            .debug_selector(move || format!("workspace-menu-{}", label.english()))
++            .role(Role::Button)
++            .aria_label(label.text())
++            .when(selected, |button| button.aria_active_descendant())
++            .flex_none()
++            .size(px(line))
++            .flex()
++            .items_center()
++            .justify_center()
++            .rounded(px(crate::config::corners::CONTROL))
++            .border_1()
++            .border_color(Rgba { a: 0.5, ..ink })
++            .when(selected, |button| button.bg(rgb(theme.active)))
++            .cursor_pointer()
++            .tooltip(move |_, cx| {
++                cx.new(|_| crate::usage::Hint {
++                    text: hint.clone(),
++                    foreground,
++                    surface,
++                })
++                .into()
++            })
++            .on_hover(Self::workspace_hover(action, cx))
++            .child(
++                svg()
++                    .path(action.icon().unwrap_or("icons/file.svg"))
++                    .size(px((line - 10.).clamp(8., ICON_SIZE - 4.)))
++                    .flex_none()
++                    .text_color(ink)
++                    .debug_selector(move || format!("workspace-menu-icon-{}", label.english())),
++            )
++            .on_click(cx.listener(move |this, _, window, cx| {
++                cx.stop_propagation();
++                this.activate_workspace_menu(action, window, cx);
++            }))
++            .into_any_element()
++    }
++
+     /// Hover selects, as the arrow keys do, so both highlight the same item.
+     fn workspace_hover(
+         action: WorkspaceMenuAction,
+diff --git a/crates/sheprd-gpui/src/menu/workspace/requests.rs b/crates/sheprd-gpui/src/menu/workspace/requests.rs
+index 7e0cd2b47..b4ff66b00 100644
+--- a/crates/sheprd-gpui/src/menu/workspace/requests.rs
++++ b/crates/sheprd-gpui/src/menu/workspace/requests.rs
+@@ -625,6 +625,11 @@ impl SheprdWindow {
+         match result {
+             Ok(submission) => {
+                 self.local_error = None;
++                if matches!(submission, Submission::Queued { .. })
++                    && action == WorkspaceAction::Close
++                {
++                    self.drop_closed_rows(cx);
++                }
+                 if submission.focus_changed() {
+                     self.fence_focus_change(None);
+                 }
+diff --git a/crates/sheprd-gpui/src/menu/workspace/target.rs b/crates/sheprd-gpui/src/menu/workspace/target.rs
+new file mode 100644
+index 000000000..d06315473
+--- /dev/null
++++ b/crates/sheprd-gpui/src/menu/workspace/target.rs
+@@ -0,0 +1,468 @@
++//! What a workspace menu row targets: the workspace itself, how worktree
++//! requests name its repository, the siblings that close with it, and why the
++//! new worktree shortcut may find no source.
++
++use super::popover::Label;
++use crate::i18n::fl;
++use crate::menu::WorkspaceAction;
++use sheprd_client::{
++    Method,
++    protocol::{ClientShellSnapshot, ClientShellWorkspace, ClientShellWorktree},
++};
++
++pub(crate) struct WorkspaceTarget {
++    pub(in crate::menu) boot_id: String,
++    pub(in crate::menu) id: String,
++    pub(in crate::menu) label: String,
++    /// The folder the reveal action opens; only macOS and Linux offer it.
++    #[cfg(any(target_os = "macos", target_os = "linux"))]
++    pub(in crate::menu) cwd: String,
++    pub(in crate::menu) worktree: Option<ClientShellWorktree>,
++    pub(in crate::menu) close_members: Vec<String>,
++    /// Whether linked worktrees of this parent's repository are open, so its
++    /// row folds a group even when another parent closes on its own.
++    pub(in crate::menu) heads_group: bool,
++    pub(in crate::menu) branch: Option<String>,
++    /// The branch a new worktree starts from, when it is not this checkout's
++    /// `HEAD`: a linked checkout asks its main checkout, the only source the
++    /// daemon accepts, to branch from the linked checkout's branch instead.
++    pub(in crate::menu) base: Option<String>,
++    /// How worktree requests name the repository to the daemon.
++    pub(in crate::menu) source: Source,
++    /// Who carries out what the menu asks: Herdr 1's daemon, or the app for
++    /// a workspace it keeps for Herdr 2 (`kept.rs`).
++    pub(in crate::menu) keeper: sheprd_session::Keeper,
++    /// A remembered folder with no live daemon workspace behind its row.
++    pub(in crate::menu) retained: bool,
++    /// Whether the user muted the workspace's notifications when the menu
++    /// opened, which picks what the toggle in its header does.
++    pub(in crate::menu) muted: bool,
++}
++
++/// How a worktree request tells the daemon which repository it is for.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub(in crate::menu) enum Source {
++    /// By workspace: the daemon branches the repository it keeps for it.
++    Workspace,
++    /// By directory, which the daemon resolves to its repository. Herdr keeps
++    /// the repository a workspace was first given while its directory, and the
++    /// label drawn from it, follow the shell: a workspace Teleport opened on
++    /// one repository whose shell then moved into another would otherwise
++    /// branch the first one under the second one's name.
++    Directory(String),
++    /// A repository's main checkout directory, for a linked checkout whose
++    /// only open main checkout's shell has wandered off: the daemon refuses
++    /// a linked checkout as a source. Its Git directory, with the linked
++    /// checkout's branch, is what lookups read, since the main checkout's
++    /// reported branch is of the repository its shell moved to.
++    Repository { root: String, key: String },
++}
++
++impl Source {
++    fn of(workspace: &ClientShellWorkspace) -> Self {
++        if left_checkout(workspace) {
++            Self::Directory(workspace.new_workspace_cwd.clone())
++        } else {
++            Self::Workspace
++        }
++    }
++}
++
++impl WorkspaceTarget {
++    pub(crate) fn id(&self) -> &str {
++        &self.id
++    }
++
++    pub(crate) fn keeper(&self) -> sheprd_session::Keeper {
++        self.keeper
++    }
++
++    pub(in crate::menu) fn new(
++        snapshot: &ClientShellSnapshot,
++        workspace: &ClientShellWorkspace,
++    ) -> Self {
++        Self {
++            boot_id: snapshot.boot_id.clone(),
++            id: workspace.workspace_id.clone(),
++            label: workspace.label.clone(),
++            #[cfg(any(target_os = "macos", target_os = "linux"))]
++            cwd: workspace.new_workspace_cwd.clone(),
++            worktree: known_worktree(workspace),
++            close_members: close_members(snapshot, workspace),
++            heads_group: heads_group(snapshot, workspace),
++            branch: workspace.branch.clone(),
++            base: None,
++            source: Source::of(workspace),
++            keeper: sheprd_session::Keeper::Herdr1,
++            muted: false,
++            retained: false,
++        }
++    }
++
++    /// A saved project row, whose folder is available without a live workspace.
++    pub(in crate::menu) fn retained(
++        id: String,
++        label: String,
++        cwd: String,
++        branch: Option<String>,
++    ) -> Self {
++        Self {
++            boot_id: String::new(),
++            id,
++            label,
++            #[cfg(any(target_os = "macos", target_os = "linux"))]
++            cwd: cwd.clone(),
++            worktree: None,
++            close_members: Vec::new(),
++            heads_group: false,
++            branch,
++            base: None,
++            source: Source::Directory(cwd),
++            keeper: sheprd_session::Keeper::Herdr1,
++            muted: false,
++            retained: true,
++        }
++    }
++
++    /// Whether `workspace` is still named the way this target names it. A
++    /// repository root stands for its main checkout only while that main
++    /// checkout is still away from it.
++    pub(in crate::menu) fn addresses(&self, workspace: &ClientShellWorkspace) -> bool {
++        match (&self.source, Source::of(workspace)) {
++            (Source::Repository { .. }, Source::Directory(_)) => true,
++            (source, current) => *source == current,
++        }
++    }
++
++    /// The fields naming the repository a worktree request is for.
++    fn source_params(&self) -> serde_json::Value {
++        match &self.source {
++            Source::Workspace => serde_json::json!({"workspace_id": self.id}),
++            Source::Directory(cwd) | Source::Repository { root: cwd, .. } => {
++                serde_json::json!({"cwd": cwd})
++            }
++        }
++    }
++
++    /// The `worktree.list` that fills this target's dialogs.
++    pub(in crate::menu) fn list_params(&self) -> serde_json::Value {
++        let mut params = self.source_params();
++        params["trust_repository"] = false.into();
++        params
++    }
++
++    /// The target a new worktree for `workspace` is created through. A linked
++    /// checkout resolves to its repository's open main checkout, based on the
++    /// linked checkout's branch so the new branch starts where it stands.
++    pub(in crate::menu) fn for_new_worktree(
++        snapshot: &ClientShellSnapshot,
++        workspace: &ClientShellWorkspace,
++    ) -> Result<Self, NewWorktreeUnavailable> {
++        let Some(tree) = workspace
++            .worktree
++            .as_ref()
++            .filter(|tree| tree.is_linked_worktree)
++        else {
++            let target = Self::new(snapshot, workspace);
++            return if target.can_create() {
++                Ok(target)
++            } else {
++                Err(NewWorktreeUnavailable::NotGit)
++            };
++        };
++        let branch = workspace
++            .branch
++            .clone()
++            .ok_or(NewWorktreeUnavailable::Detached)?;
++        let main = main_checkout(snapshot, tree)
++            .or_else(|| snapshot.workspaces.iter().find(|w| is_main_of(w, tree)))
++            .ok_or(NewWorktreeUnavailable::MainCheckoutClosed)?;
++        let mut target = Self {
++            base: Some(branch),
++            ..Self::new(snapshot, main)
++        };
++        // The linked checkout still names its repository. When the main
++        // checkout's shell has wandered off, its directory is named instead,
++        // since the daemon refuses a linked checkout as the source.
++        if let (Source::Directory(_), Some(root)) =
++            (&target.source, crate::worktree::checkout_root(&tree.key))
++        {
++            target.source = Source::Repository {
++                root: root.to_owned(),
++                key: tree.key.clone(),
++            };
++        }
++        Ok(target)
++    }
++
++    /// The ref a new worktree starts from: a full ref, so a tag of the same
++    /// name cannot shadow the branch.
++    pub(in crate::menu) fn base_ref(&self) -> crate::Result<String> {
++        match &self.base {
++            Some(branch) => {
++                crate::worktree::validate_branch(branch)?;
++                Ok(format!("refs/heads/{branch}"))
++            }
++            None => Ok("HEAD".to_owned()),
++        }
++    }
++
++    /// What the new worktree dialog says it branches from.
++    pub(in crate::menu) fn base_label(&self) -> &str {
++        self.base.as_deref().unwrap_or("HEAD")
++    }
++
++    pub(in crate::menu) fn can_create(&self) -> bool {
++        // Like the TUI, accept Git branches before worktree metadata is available.
++        // A repository root is named by its linked checkout, whatever the
++        // moved main checkout's directory reports.
++        (self.worktree.is_some()
++            || self.branch.is_some()
++            || matches!(self.source, Source::Repository { .. }))
++            && !self.can_delete()
++    }
++
++    pub(in crate::menu) fn can_delete(&self) -> bool {
++        self.worktree
++            .as_ref()
++            .is_some_and(|tree| tree.is_linked_worktree)
++    }
++
++    pub(in crate::menu) fn validate_repository(
++        &self,
++        snapshot: &ClientShellSnapshot,
++    ) -> crate::Result<()> {
++        let workspace = snapshot
++            .workspaces
++            .iter()
++            .find(|workspace| workspace.workspace_id == self.id)
++            .filter(|_| snapshot.boot_id == self.boot_id)
++            .ok_or(crate::Error::StaleWorkspace)?;
++        let worktree = known_worktree(workspace);
++        let named = match &self.source {
++            // The main checkout must still be kept for the same repository;
++            // the branch of the directory its shell moved to is unrelated.
++            Source::Repository { key, .. } => workspace
++                .worktree
++                .as_ref()
++                .is_some_and(|tree| tree.key == *key && !tree.is_linked_worktree),
++            _ => worktree.is_some() || workspace.branch.is_some(),
++        };
++        if !self.can_create() || !self.addresses(workspace) || self.worktree != worktree || !named {
++            return Err(crate::Error::WorkspaceRepositoryChanged);
++        }
++        Ok(())
++    }
++
++    /// The worktree key this workspace heads, when linked checkouts hang off it.
++    pub(in crate::menu) fn group_key(&self) -> Option<&str> {
++        self.worktree
++            .as_ref()
++            .filter(|_| self.heads_group)
++            .map(|tree| tree.key.as_str())
++    }
++
++    pub(in crate::menu) fn close_label(&self) -> Label {
++        if self.close_members.len() > 1 {
++            Label::CLOSE_GROUP
++        } else {
++            Label::CLOSE
++        }
++    }
++
++    pub(in crate::menu) fn request(
++        &self,
++        snapshot: &ClientShellSnapshot,
++        action: WorkspaceAction,
++        text: &str,
++    ) -> crate::Result<(Method, serde_json::Value)> {
++        let workspace = snapshot
++            .workspaces
++            .iter()
++            .find(|w| w.workspace_id == self.id)
++            .filter(|_| snapshot.boot_id == self.boot_id)
++            .ok_or(crate::Error::StaleWorkspace)?;
++        let params = match action {
++            WorkspaceAction::Rename => {
++                let label = text.trim();
++                if label.is_empty() {
++                    return Err(crate::Error::EmptyWorkspaceLabel);
++                }
++                (
++                    Method::WorkspaceRename,
++                    serde_json::json!({"workspace_id": self.id, "label": label}),
++                )
++            }
++            WorkspaceAction::Close => {
++                if self.worktree != known_worktree(workspace)
++                    || self.close_members != close_members(snapshot, workspace)
++                {
++                    return Err(crate::Error::WorkspaceGroupChanged);
++                }
++                // The daemon closes every checkout of the repository for a
++                // group close, so a parent beside another parent asks for
++                // itself alone.
++                (
++                    Method::WorkspaceClose,
++                    serde_json::json!({"workspace_id": self.id, "close_group": self.close_members.len() > 1}),
++                )
++            }
++            WorkspaceAction::NewWorktree => {
++                self.validate_repository(snapshot)?;
++                let base = self.base_ref()?;
++                let mut params = self.source_params();
++                params["base"] = base.into();
++                params["focus"] = true.into();
++                params["trust_repository"] = false.into();
++                if !text.trim().is_empty() {
++                    crate::worktree::validate_branch(text.trim())?;
++                    params["branch"] = text.trim().into();
++                }
++                (Method::WorktreeCreate, params)
++            }
++            WorkspaceAction::OpenWorktree => {
++                self.validate_repository(snapshot)?;
++                if text.is_empty() {
++                    return Err(crate::Error::WorktreeSelection);
++                }
++                let mut params = self.source_params();
++                params["path"] = text.into();
++                params["focus"] = true.into();
++                params["trust_repository"] = false.into();
++                (Method::WorktreeOpen, params)
++            }
++            // The label, when there is one, is added by the dialog that knows
++            // which name it proposed.
++            WorkspaceAction::NewTab => (
++                Method::TabCreate,
++                serde_json::json!({"workspace_id": self.id, "focus": true}),
++            ),
++            WorkspaceAction::NewWorkspace => (
++                Method::WorkspaceCreate,
++                serde_json::json!({"focus": true, "source_workspace_id": self.id}),
++            ),
++            WorkspaceAction::Note => return Err(crate::Error::LocalWorktreeNote),
++            WorkspaceAction::DeleteWorktree => {
++                if !self.can_delete() || self.worktree != known_worktree(workspace) {
++                    return Err(crate::Error::WorkspaceCheckoutChanged);
++                }
++                (
++                    Method::WorktreeRemove,
++                    serde_json::json!({"workspace_id": self.id, "force": false, "trust_repository": false}),
++                )
++            }
++        };
++        Ok(params)
++    }
++}
++
++/// Why the new worktree shortcut found no workspace to branch from.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(in crate::menu) enum NewWorktreeUnavailable {
++    Disconnected,
++    NoWorkspace,
++    NotGit,
++    MainCheckoutClosed,
++    Detached,
++}
++
++impl NewWorktreeUnavailable {
++    pub(in crate::menu) fn message(self) -> String {
++        match self {
++            Self::Disconnected => fl!("worktree-popover-new-disconnected"),
++            Self::NoWorkspace => fl!("worktree-popover-new-no-workspace"),
++            Self::NotGit => fl!("worktree-popover-not-git"),
++            Self::MainCheckoutClosed => fl!("worktree-popover-new-main-closed"),
++            Self::Detached => fl!("worktree-popover-new-detached"),
++        }
++    }
++}
++
++/// Whether `workspace` is a main checkout whose directory is no longer inside
++/// the repository Herdr keeps for it. A linked checkout's own path is not in
++/// the snapshot, so it is never judged.
++fn left_checkout(workspace: &ClientShellWorkspace) -> bool {
++    workspace.worktree.as_ref().is_some_and(|tree| {
++        !tree.is_linked_worktree
++            && crate::worktree::left_checkout(&tree.key, &workspace.new_workspace_cwd)
++    })
++}
++
++/// The repository `workspace` is in, as far as it can be trusted: none for a
++/// main checkout whose shell has left the repository Herdr keeps for it.
++pub(in crate::menu) fn known_worktree(
++    workspace: &ClientShellWorkspace,
++) -> Option<ClientShellWorktree> {
++    workspace
++        .worktree
++        .clone()
++        .filter(|_| !left_checkout(workspace))
++}
++
++/// The open main checkout of `tree`'s repository, through which the daemon
++/// lists, opens, and creates that repository's worktrees. One whose shell has
++/// left the repository no longer stands for it.
++pub(in crate::menu) fn main_checkout<'a>(
++    snapshot: &'a ClientShellSnapshot,
++    tree: &ClientShellWorktree,
++) -> Option<&'a ClientShellWorkspace> {
++    snapshot
++        .workspaces
++        .iter()
++        .find(|w| is_main_of(w, tree) && !left_checkout(w))
++}
++
++/// Whether the daemon keeps `workspace` as `tree`'s main checkout, wherever
++/// its shell is now.
++pub(in crate::menu) fn is_main_of(
++    workspace: &ClientShellWorkspace,
++    tree: &ClientShellWorktree,
++) -> bool {
++    workspace
++        .worktree
++        .as_ref()
++        .is_some_and(|other| other.key == tree.key && !other.is_linked_worktree)
++}
++
++/// The workspaces closing `workspace` closes: its whole group when it is its
++/// repository's only parent and linked worktrees hang off it, else itself.
++/// Like the TUI, a parent beside another parent closes alone.
++fn close_members(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspace) -> Vec<String> {
++    let alone = || vec![workspace.workspace_id.clone()];
++    let Some(tree) = workspace
++        .worktree
++        .as_ref()
++        .filter(|tree| !tree.is_linked_worktree)
++    else {
++        return alone();
++    };
++    let mut members = Vec::new();
++    for w in &snapshot.workspaces {
++        match &w.worktree {
++            Some(other) if other.key == tree.key => {
++                if w.workspace_id != workspace.workspace_id && !other.is_linked_worktree {
++                    return alone();
++                }
++                members.push(w.workspace_id.clone());
++            }
++            _ => {}
++        }
++    }
++    members.sort();
++    members
++}
++
++/// Whether `workspace` is a parent with linked worktrees of its repository open.
++fn heads_group(snapshot: &ClientShellSnapshot, workspace: &ClientShellWorkspace) -> bool {
++    workspace
++        .worktree
++        .as_ref()
++        .filter(|tree| !tree.is_linked_worktree)
++        .is_some_and(|tree| {
++            snapshot.workspaces.iter().any(|w| {
++                w.worktree
++                    .as_ref()
++                    .is_some_and(|other| other.key == tree.key && other.is_linked_worktree)
++            })
++        })
++}
+diff --git a/crates/sheprd-gpui/src/menu/workspace_tests.rs b/crates/sheprd-gpui/src/menu/workspace_tests.rs
+index 51f173e87..475fae73a 100644
+--- a/crates/sheprd-gpui/src/menu/workspace_tests.rs
++++ b/crates/sheprd-gpui/src/menu/workspace_tests.rs
+@@ -25,6 +25,8 @@ mod naming;
+ mod pull_requests;
+ mod remote_branches;
+ mod rename_double_click;
++#[cfg(any(target_os = "linux", target_os = "macos"))]
++mod reveal;
+ #[cfg(all(feature = "container", any(target_os = "linux", target_os = "macos")))]
+ mod sandbox_dispatch;
+ #[cfg(all(
+@@ -350,6 +352,15 @@ pub(crate) fn check_menu_interactions(
+         let view = view.read(cx);
+         (page == super::Page::Workspace).then(|| view.workspace_items()[1].0)
+     });
++    // A header control such as reveal dismisses the menu without leaving a
++    // target behind, so remember what reopening it takes before pressing.
++    let reopen = cx.update(|_, cx| {
++        let view = view.read(cx);
++        view.menu
++            .target
++            .as_ref()
++            .map(|target| (target.id.clone(), view.menu.anchor))
++    });
+     cx.simulate_keystrokes("enter");
+     cx.update(|_, cx| {
+         let opened = view.read(cx).menu.page;
+@@ -364,10 +375,8 @@ pub(crate) fn check_menu_interactions(
+     cx.simulate_mouse_move(outside, None, Modifiers::default());
+     cx.update(|window, cx| {
+         view.update(cx, |view, cx| {
+-            let anchor = view.menu.anchor;
+-            let target = view.menu.target.as_ref().map(|target| target.id.clone());
+             view.dismiss_menu(window, cx);
+-            if let Some(target) = target {
++            if let Some((target, anchor)) = reopen {
+                 view.open_workspace_menu(&target, anchor, window, cx);
+             } else {
+                 view.open_menu(window, cx);
+diff --git a/crates/sheprd-gpui/src/menu/workspace_tests/reveal.rs b/crates/sheprd-gpui/src/menu/workspace_tests/reveal.rs
+new file mode 100644
+index 000000000..6f75adbc1
+--- /dev/null
++++ b/crates/sheprd-gpui/src/menu/workspace_tests/reveal.rs
+@@ -0,0 +1,60 @@
++use super::*;
++
++/// A local workspace reveals its folder from the header, beside the mute
++/// toggle, so the action adds no row that would push the pull request card
++/// out of a short window.
++#[gpui::test]
++fn a_local_workspace_reveals_its_folder_from_the_header(cx: &mut gpui::TestAppContext) {
++    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
++    cx.update(|window, cx| {
++        view.update(cx, |view, cx| {
++            view.live.status = crate::state::ConnectionStatus::Connected;
++            view.open_workspace_menu("w3", gpui::Point::default(), window, cx);
++        });
++    });
++    cx.update(|_, cx| {
++        let view = view.read(cx);
++        let items = view.workspace_items();
++        assert_eq!(items[0].0, WorkspaceMenuAction::Mute);
++        assert_eq!(items[1].0, WorkspaceMenuAction::RevealInFileManager);
++        assert!(items[1].0.in_header());
++        // The header draws it, so the rows below leave it out.
++        let (_, rest) = crate::menu::workspace::popover::layout(&items);
++        assert!(
++            !rest
++                .iter()
++                .any(|(action, _)| *action == WorkspaceMenuAction::RevealInFileManager)
++        );
++    });
++    cx.run_until_parked();
++    cx.update(|window, cx| {
++        window.draw(cx).clear(cx);
++    });
++    let selector = cx.update(|_, cx| {
++        let label = view.read(cx).workspace_items()[1].1;
++        format!("workspace-menu-{}", label.english()).leak()
++    });
++    assert!(cx.debug_bounds(selector).is_some());
++}
++
++/// Another machine's folders are not this computer's to reveal.
++#[gpui::test]
++fn a_remote_workspace_offers_no_reveal(cx: &mut gpui::TestAppContext) {
++    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
++    cx.update(|window, cx| {
++        view.update(cx, |view, cx| {
++            view.live.status = crate::state::ConnectionStatus::Connected;
++            view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Ssh {
++                target: "test.invalid".into(),
++                session: "default".into(),
++            };
++            view.open_workspace_menu("w3", gpui::Point::default(), window, cx);
++            assert!(
++                !view
++                    .workspace_items()
++                    .iter()
++                    .any(|(action, _)| *action == WorkspaceMenuAction::RevealInFileManager)
++            );
++        });
++    });
++}

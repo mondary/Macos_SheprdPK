@@ -1,0 +1,910 @@
+diff --git a/crates/sheprd-gpui/locales/en-US/settings-indicators.ftl b/crates/sheprd-gpui/locales/en-US/settings-indicators.ftl
+index 0696994e7..14a715df1 100644
+--- a/crates/sheprd-gpui/locales/en-US/settings-indicators.ftl
++++ b/crates/sheprd-gpui/locales/en-US/settings-indicators.ftl
+@@ -25,3 +25,13 @@ settings-indicators-set-braille = Braille
+ settings-indicators-set-braille-description = Braille cells; blocked fills and empties dot by dot.
+ settings-indicators-set-orca = Orca
+ settings-indicators-set-orca-description = Orca's stepping ring, question bubble, and ringed check.
++
++settings-indicators-edge-light = Edge Lighting
++settings-indicators-edge-light-color = Edge Lighting color
++settings-indicators-edge-light-color-description = Follow the focused agent’s status, or enter a custom #RRGGBB color.
++settings-indicators-edge-light-auto = Auto (status)
++settings-indicators-edge-light-custom = Custom hex…
++settings-indicators-edge-light-width = Edge Lighting width
++settings-indicators-edge-light-width-description = Width of the light along the window edge, in logical pixels.
++settings-indicators-edge-light-trail = Edge Lighting trail length
++settings-indicators-edge-light-trail-description = Length of the moving trail as a percentage of the window perimeter.
+diff --git a/crates/sheprd-gpui/src/config/edge_light.rs b/crates/sheprd-gpui/src/config/edge_light.rs
+new file mode 100644
+index 000000000..c33d90f77
+--- /dev/null
++++ b/crates/sheprd-gpui/src/config/edge_light.rs
+@@ -0,0 +1,61 @@
++//! Appearance of the native perimeter trail for the focused agent.
++use serde::{Deserialize, Deserializer, de::Error as _};
++use std::ops::RangeInclusive;
++
++#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
++#[serde(default)]
++pub struct EdgeLight {
++    #[serde(deserialize_with = "color")]
++    pub color: Option<u32>,
++    #[serde(deserialize_with = "width")]
++    pub width: u8,
++    #[serde(deserialize_with = "trail")]
++    pub trail: u8,
++}
++
++impl EdgeLight {
++    pub(crate) const WIDTH: RangeInclusive<u8> = 1..=12;
++    pub(crate) const TRAIL: RangeInclusive<u8> = 5..=50;
++}
++
++impl Default for EdgeLight {
++    fn default() -> Self {
++        Self {
++            color: None,
++            width: 5,
++            trail: 16,
++        }
++    }
++}
++
++fn color<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
++    let text = String::deserialize(d)?;
++    if text.eq_ignore_ascii_case("auto") {
++        return Ok(None);
++    }
++    let digits = text
++        .strip_prefix('#')
++        .filter(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()));
++    digits
++        .and_then(|s| u32::from_str_radix(s, 16).ok())
++        .map(Some)
++        .ok_or_else(|| D::Error::custom("edge_light.color must be auto or #RRGGBB"))
++}
++
++fn width<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
++    let value = u8::deserialize(d)?;
++    if EdgeLight::WIDTH.contains(&value) {
++        Ok(value)
++    } else {
++        Err(D::Error::custom("edge_light.width must be 1–12 pixels"))
++    }
++}
++
++fn trail<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
++    let value = u8::deserialize(d)?;
++    if EdgeLight::TRAIL.contains(&value) {
++        Ok(value)
++    } else {
++        Err(D::Error::custom("edge_light.trail must be 5–50 percent"))
++    }
++}
+diff --git a/crates/sheprd-gpui/src/config/tests/edge_light.rs b/crates/sheprd-gpui/src/config/tests/edge_light.rs
+new file mode 100644
+index 000000000..1c673a5bd
+--- /dev/null
++++ b/crates/sheprd-gpui/src/config/tests/edge_light.rs
+@@ -0,0 +1,105 @@
++use super::*;
++use crate::config::preferences::Preference;
++
++#[test]
++fn edge_light_defaults_and_boundaries() -> anyhow::Result<()> {
++    let defaults = EdgeLight {
++        color: None,
++        width: 5,
++        trail: 16,
++    };
++    assert_eq!(Config::parse("")?.edge_light, defaults);
++    assert_eq!(Config::parse(DEFAULT_CONFIG)?.edge_light, defaults);
++    for (width, trail) in [(1, 5), (12, 50)] {
++        let config = Config::parse(&format!(
++            "[edge_light]\nwidth = {width}\ntrail = {trail}\ncolor = '#aB15C0'"
++        ))?;
++        assert!(config.unknown_keys.is_empty());
++        assert_eq!(
++            config.edge_light,
++            EdgeLight {
++                color: Some(0xab15c0),
++                width,
++                trail
++            }
++        );
++    }
++    Ok(())
++}
++
++#[test]
++fn edge_light_cli_rejects_invalid_overrides_without_writing() -> anyhow::Result<()> {
++    let dir = tempfile::tempdir()?;
++    let local = dir.path().join("local.toml");
++    let daemon = dir.path().join("missing.toml");
++    let initial = "[edge_light]\ncolor = 'auto'\n";
++    fs::write(&local, initial)?;
++    for (key, value) in [
++        ("edge_light.width", "0"),
++        ("edge_light.width", "13"),
++        ("edge_light.trail", "4"),
++        ("edge_light.trail", "51"),
++        ("edge_light.color", "#12xx33"),
++        ("edge_light.color", "#12345678"),
++        ("edge_light.future", "1"),
++    ] {
++        assert!(
++            Config::edit_key_at(&local, &daemon, key, Some(parse_value(value))).is_err(),
++            "{key} = {value}"
++        );
++        assert_eq!(fs::read_to_string(&local)?, initial);
++    }
++    Ok(())
++}
++
++#[test]
++fn edge_light_preferences_and_cli_round_trip_individual_keys() -> anyhow::Result<()> {
++    let dir = tempfile::tempdir()?;
++    let path = dir.path().join("config-gpui.toml");
++    let local = path.with_extension("local.toml");
++    let daemon = dir.path().join("missing.toml");
++    fs::write(
++        &local,
++        "[edge_light]\nwidth = 2 # keep\nfuture = 99\n[other]\nkeep = true\n",
++    )?;
++    for edit in [
++        Preference::EdgeLightWidth(9),
++        Preference::EdgeLightTrail(45),
++        Preference::EdgeLightColor(Some(0x010203)),
++    ] {
++        Config::save_preference_path(edit, &local)?;
++    }
++    let saved = fs::read_to_string(&local)?;
++    assert!(saved.contains("width = 9 # keep"));
++    assert!(saved.contains("future = 99"));
++    assert!(saved.contains("[other]\nkeep = true"));
++    assert_eq!(
++        Config::check_files_at(&path, &daemon)?.edge_light,
++        EdgeLight {
++            color: Some(0x010203),
++            width: 9,
++            trail: 45
++        }
++    );
++    Config::save_preference_path(Preference::EdgeLightColor(None), &local)?;
++    assert_eq!(
++        Config::effective_value_at(&path, "edge_light.color")?,
++        Some((toml::Value::String("auto".into()), Layer::Default))
++    );
++    for (key, value) in [
++        ("edge_light.width", "2"),
++        ("edge_light.trail", "8"),
++        ("edge_light.color", "#32de87"),
++    ] {
++        Config::edit_key_at(&local, &daemon, key, Some(parse_value(value)))?;
++    }
++    assert_eq!(
++        Config::check_files_at(&path, &daemon)?.edge_light,
++        EdgeLight {
++            color: Some(0x32de87),
++            width: 2,
++            trail: 8
++        }
++    );
++    Ok(())
++}
+diff --git a/crates/sheprd-gpui/src/settings_window/controls/tests/indicators.rs b/crates/sheprd-gpui/src/settings_window/controls/tests/indicators.rs
+index 5445ef26f..c13357e20 100644
+--- a/crates/sheprd-gpui/src/settings_window/controls/tests/indicators.rs
++++ b/crates/sheprd-gpui/src/settings_window/controls/tests/indicators.rs
+@@ -3,6 +3,8 @@ use crate::config::{StatusIcons, preferences::Preference};
+ use crate::settings_window::controls::preferences::PreferenceIo;
+ use std::sync::{Arc, Mutex};
+ 
++mod edge_light;
++
+ type Edits = Arc<Mutex<Vec<Preference>>>;
+ 
+ fn indicators_page(
+diff --git a/crates/sheprd-gpui/src/settings_window/controls/tests/indicators/edge_light.rs b/crates/sheprd-gpui/src/settings_window/controls/tests/indicators/edge_light.rs
+new file mode 100644
+index 000000000..c1123bd48
+--- /dev/null
++++ b/crates/sheprd-gpui/src/settings_window/controls/tests/indicators/edge_light.rs
+@@ -0,0 +1,36 @@
++use super::*;
++
++#[gpui::test]
++fn edge_light_controls_save_hex_auto_width_and_trail(cx: &mut TestAppContext) {
++    let (view, cx, edits) = indicators_page(cx);
++    let click = |id, cx: &mut VisualTestContext| {
++        let bounds = cx.debug_bounds(id).unwrap();
++        cx.simulate_click(bounds.center(), Default::default());
++        cx.run_until_parked();
++    };
++    click("edge-light-hex", cx);
++    cx.simulate_input("#29bAc3");
++    cx.simulate_keystrokes("enter");
++    cx.run_until_parked();
++    assert_eq!(
++        std::mem::take(&mut *edits.lock().unwrap()),
++        [Preference::EdgeLightColor(Some(0x29bac3))]
++    );
++    // The fixture reloads defaults; show the saved colour before resetting it.
++    view.update(cx, |view, cx| {
++        view.config.edge_light.color = Some(0x29bac3);
++        cx.notify();
++    });
++    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
++    click("edge-light-auto", cx);
++    click("edge-light-width-control-plus", cx);
++    click("edge-light-trail-control-minus", cx);
++    assert_eq!(
++        *edits.lock().unwrap(),
++        [
++            Preference::EdgeLightColor(None),
++            Preference::EdgeLightWidth(6),
++            Preference::EdgeLightTrail(15)
++        ]
++    );
++}
+diff --git a/crates/sheprd-gpui/src/settings_window/pages/indicators.rs b/crates/sheprd-gpui/src/settings_window/pages/indicators.rs
+index 96db57aa4..be6b06b58 100644
+--- a/crates/sheprd-gpui/src/settings_window/pages/indicators.rs
++++ b/crates/sheprd-gpui/src/settings_window/pages/indicators.rs
+@@ -2,12 +2,14 @@
+ //! edge rail. Each card's preview is the sidebar's own marks, so a mark that
+ //! moves there moves here too.
+ // i18n: migrated
+-use super::{SettingsWindow, ui};
++use super::{SettingsWindow, on_value, ui};
+ use crate::direction::Logical;
+ use crate::{
+     config::{StatusIcons, corners, preferences::Preference},
+     i18n::{self, fl},
+-    settings_window::controls::indicators::set_messages,
++    settings_window::{
++        controls::indicators::set_messages, inputs::NumberField, sidebar::HexTarget,
++    },
+     sidebar::{Indicators, status_indicator},
+ };
+ use gpui::{prelude::*, *};
+@@ -57,6 +59,7 @@ impl SettingsWindow {
+                     cx,
+                 )),
+             )
++            .child(self.edge_light_controls(cx))
+             .child(ui::section(
+                 theme,
+                 &fl!("settings-indicators-sets"),
+@@ -82,6 +85,142 @@ impl SettingsWindow {
+             )
+     }
+ 
++    fn edge_light_controls(&self, cx: &mut Context<Self>) -> Div {
++        let theme = &self.theme;
++        let light = self.config.edge_light;
++        let ready = !self.busy() && self.closing.is_none();
++        let mut color = ui::row(
++            theme,
++            "edge-light-color",
++            fl!("settings-indicators-edge-light-color"),
++        )
++        .description(fl!("settings-indicators-edge-light-color-description"));
++        if let Some(rgb) = light.color {
++            color = color.dot(rgb);
++        }
++        let presets = [
++            (0x63baff, "#63BAFF"),
++            (0xae81ff, "#AE81FF"),
++            (0xff72a8, "#FF72A8"),
++            (0xffad53, "#FFAD53"),
++            (0x67d9a6, "#67D9A6"),
++        ];
++        color = color.control(div().row().items_center().gap(px(4.)).children(presets.map(
++            |(tint, label)| {
++                ui::swatch(theme, tint, light.color == Some(tint))
++                    .id(("edge-light-swatch", tint as usize))
++                    .role(Role::Button)
++                    .aria_label(label)
++                    .debug_selector(move || format!("edge-light-swatch-{tint:06x}"))
++                    .when(ready, |swatch| {
++                        swatch
++                            .cursor_pointer()
++                            .on_click(cx.listener(move |this, _, _, cx| {
++                                this.save_preference(Preference::EdgeLightColor(Some(tint)), cx);
++                            }))
++                    })
++            },
++        )));
++        if let Some(edit) = self
++            .hex_edit
++            .as_ref()
++            .filter(|edit| matches!(edit.target, HexTarget::EdgeLight))
++        {
++            color = color.control(
++                div()
++                    .w(px(104.))
++                    .rounded(px(corners::SMALL))
++                    .border_1()
++                    .border_color(rgb(if edit.invalid {
++                        theme.ink(0xd45b5b)
++                    } else {
++                        theme.active
++                    }))
++                    .child(edit.input.clone()),
++            );
++        } else {
++            let reset = ready && light.color.is_some();
++            let label = light
++                .color
++                .map(|rgb| format!("#{rgb:06X}"))
++                .unwrap_or_else(|| fl!("settings-indicators-edge-light-custom"));
++            color = color
++                .control(
++                    ui::button(
++                        theme,
++                        "edge-light-auto",
++                        fl!("settings-indicators-edge-light-auto"),
++                        reset,
++                    )
++                    .when(reset, |button| {
++                        button.on_click(cx.listener(|this, _, _, cx| {
++                            this.save_preference(Preference::EdgeLightColor(None), cx);
++                        }))
++                    }),
++                )
++                .control(
++                    ui::button(theme, "edge-light-hex", label, ready).when(ready, |button| {
++                        button.on_click(cx.listener(move |this, _, window, cx| {
++                            this.begin_color_edit(HexTarget::EdgeLight, light.color, window, cx);
++                        }))
++                    }),
++                );
++        }
++        let mut controls = div()
++            .flex()
++            .flex_col()
++            .child(ui::section(
++                theme,
++                &fl!("settings-indicators-edge-light"),
++                Some(ui::Source::Sheprd),
++            ))
++            .child(color);
++        for (field, id, title, description, saved, unit) in [
++            (
++                NumberField::EdgeLightWidth,
++                "edge-light-width",
++                fl!("settings-indicators-edge-light-width"),
++                fl!("settings-indicators-edge-light-width-description"),
++                light.width,
++                ui::Unit::Pixels,
++            ),
++            (
++                NumberField::EdgeLightTrail,
++                "edge-light-trail",
++                fl!("settings-indicators-edge-light-trail"),
++                fl!("settings-indicators-edge-light-trail-description"),
++                light.trail,
++                ui::Unit::Percent,
++            ),
++        ] {
++            let value = self.number_value(field, f32::from(saved));
++            let view = cx.entity().downgrade();
++            controls = controls.child(ui::row(theme, id, title).description(description).control(
++                ui::number(
++                    theme,
++                    ui::Number {
++                        id: field.selector(),
++                        value,
++                        range: field.range(),
++                        unit,
++                        look: ui::Look::Slider,
++                        enabled: ready,
++                    },
++                    self.number_edit_for(field),
++                    on_value(cx, move |this, change, _, cx| {
++                        this.commit_number(field, change, cx)
++                    }),
++                    move |window, cx| {
++                        let _ = view.update(cx, |this, cx| {
++                            this.begin_number_edit(field, value, window, cx)
++                        });
++                    },
++                ),
++            ));
++        }
++        controls
++    }
++
+     /// One set as a card: its name and a radio mark, the five statuses drawn
+     /// with it, and a line on what sets it apart. Clicking picks it.
+     fn set_card(
+diff --git a/crates/sheprd-gpui/src/settings_window/ui/swatches.rs b/crates/sheprd-gpui/src/settings_window/ui/swatches.rs
+index c84f34d1a..43f59ec65 100644
+--- a/crates/sheprd-gpui/src/settings_window/ui/swatches.rs
++++ b/crates/sheprd-gpui/src/settings_window/ui/swatches.rs
+@@ -19,6 +19,19 @@ pub(in crate::settings_window) const SWATCHES: [u32; 11] = [
+ 
+ const SWATCH_SIZE: f32 = 18.;
+ 
++pub(in crate::settings_window) fn swatch(theme: &Theme, color: u32, selected: bool) -> Div {
++    div()
++        .size(px(SWATCH_SIZE))
++        .rounded(px(corners::SMALL))
++        .bg(rgb(color))
++        .border_2()
++        .border_color(if selected {
++            rgb(theme.foreground).into()
++        } else {
++            transparent_black()
++        })
++}
++
+ #[derive(Clone, Debug, PartialEq)]
+ pub(in crate::settings_window) enum HostColorChange {
+     Set(u32),
+@@ -67,21 +80,11 @@ pub(in crate::settings_window) fn swatch_row(
+     };
+     let swatches = SWATCHES.iter().enumerate().map(|(k, &color)| {
+         let on_change = on_change.clone();
+-        let selected = current == Some(color);
+-        div()
++        swatch(theme, color, current == Some(color))
+             .id(SharedString::from(format!(
+                 "host-colour-{index}-swatch-{k}"
+             )))
+             .debug_selector(move || format!("host-colour-{index}-swatch-{k}"))
+-            .size(px(SWATCH_SIZE))
+-            .rounded(px(corners::SMALL))
+-            .bg(rgb(color))
+-            .border_2()
+-            .border_color(if selected {
+-                rgb(theme.foreground).into()
+-            } else {
+-                transparent_black()
+-            })
+             .cursor_pointer()
+             .on_click(move |_, window, cx| on_change(HostColorChange::Set(color), window, cx))
+     });
+diff --git a/crates/sheprd-gpui/src/window/edge_light.rs b/crates/sheprd-gpui/src/window/edge_light.rs
+new file mode 100644
+index 000000000..e4b7c293e
+--- /dev/null
++++ b/crates/sheprd-gpui/src/window/edge_light.rs
+@@ -0,0 +1,307 @@
++//! A passive status light. Track and traveling light share one inset ring;
++//! nothing fills the window or registers a hitbox.
++
++use crate::config::EdgeLight;
++use gpui::{prelude::*, *};
++use sheprd_client::protocol::AgentStatus;
++use std::{
++    f32::consts::{FRAC_PI_2, TAU},
++    time::Duration,
++};
++
++// Fitted to the macOS window mask in logical pixels (including its tapered ends).
++const WINDOW_RADIUS: f32 = 18.;
++
++pub(super) fn frame(status: AgentStatus, settings: EdgeLight, rounded: bool) -> AnyElement {
++    if status == AgentStatus::Unknown {
++        return Empty.into_any_element();
++    }
++    Layer {
++        status,
++        settings,
++        rounded,
++    }
++    .into_any_element()
++}
++
++#[derive(Clone, Copy, PartialEq, IntoElement)]
++struct Layer {
++    status: AgentStatus,
++    settings: EdgeLight,
++    rounded: bool,
++}
++
++impl RenderOnce for Layer {
++    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
++        // Animation notifies its current view. Retain a child view without
++        // observing it: its timer must not notify SheprdWindow or a Luau host.
++        window.with_global_id("edge-light-layer".into(), |id, window| {
++            window.with_element_state(id, |state: Option<Entity<Self>>, _| {
++                let layer = state.unwrap_or_else(|| cx.new(|_| self));
++                if *layer.read(cx) != self {
++                    layer.update(cx, |layer, _| *layer = self);
++                }
++                (layer.clone(), layer)
++            })
++        })
++    }
++}
++
++impl Render for Layer {
++    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++        let (ms, fps, tint, highlight, depth) = match self.status {
++            AgentStatus::Working => (4000, crate::mark_layer::MAX_FPS, 0x63baff, 0xd7f4ff, 1.),
++            AgentStatus::Blocked => (3200, 20., 0xffad53, 0xffa042, 0.8),
++            AgentStatus::Done => (3960, crate::mark_layer::MAX_FPS, 0x67d9a6, 0x68f6b8, 0.8),
++            AgentStatus::Idle => (6400, 10., 0x90a5bb, 0x97b4cb, 0.4),
++            AgentStatus::Unknown => return Empty.into_any_element(),
++        };
++        let frame = Paint {
++            status: self.status,
++            track: rgb(self.settings.color.unwrap_or(tint)).into(),
++            light: rgb(self.settings.color.unwrap_or(highlight)).into(),
++            radius: if self.rounded { WINDOW_RADIUS } else { 0. },
++            width: (f32::from(self.settings.width) * depth).max(1.),
++            trail: f32::from(self.settings.trail) / 100.,
++            phase: 0.,
++        };
++        frame
++            .with_animation(
++                "edge-light-phase",
++                Animation::new(crate::motion::duration(Duration::from_millis(ms)))
++                    .repeat_synced()
++                    .with_max_fps(fps),
++                |frame, phase| Paint { phase, ..frame },
++            )
++            .into_any_element()
++    }
++}
++
++#[derive(IntoElement)]
++struct Paint {
++    status: AgentStatus,
++    track: Hsla,
++    light: Hsla,
++    radius: f32,
++    width: f32,
++    trail: f32,
++    phase: f32,
++}
++
++impl RenderOnce for Paint {
++    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
++        canvas(
++            |_, _, _| (),
++            move |bounds, _, window, _| self.paint(bounds, window),
++        )
++        .absolute()
++        .top_0()
++        .left_0()
++        .size_full()
++    }
++}
++
++impl Paint {
++    fn track_color(&self) -> Hsla {
++        let (track, pulse) = match self.status {
++            AgentStatus::Working => (0.20, 0.),
++            AgentStatus::Done => (0.28, 0.),
++            AgentStatus::Blocked => {
++                let beat = |at: f32, width: f32| (-((self.phase - at) / width).powi(2)).exp();
++                (
++                    0.28,
++                    0.12 + 0.74 * (beat(0.15, 0.075) + 0.72 * beat(0.42, 0.08)),
++                )
++            }
++            AgentStatus::Idle => (0.12, 0.067 + 0.059 * (1. - (TAU * self.phase).cos())),
++            AgentStatus::Unknown => return transparent_black(),
++        };
++        // Hsla::blend mixes colors, preserving the base alpha. Composite
++        // the two opacities explicitly so a custom tint still pulses.
++        let opacity = pulse + track * (1. - pulse);
++        self.track
++            .blend(self.light.opacity(pulse / opacity))
++            .opacity(opacity)
++    }
++
++    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
++        let Some(ring) = Ring::new(bounds, self.radius, self.width) else {
++            return;
++        };
++        window.paint_quad(
++            outline(bounds, self.track_color(), BorderStyle::default())
++                .corner_radii(px(ring.radius))
++                .border_widths(px(ring.width)),
++        );
++        let mut ramp = |a, b, low, high| ring.ramp(a, b, low, high, self.light, window);
++        if self.status == AgentStatus::Working {
++            let head = self.phase + 0.11;
++            let shoulder = head - 0.32 * self.trail;
++            ramp(head - self.trail, shoulder, 0., 0.2);
++            ramp(shoulder, head, 0.2, 1.);
++            ramp(head, head + 0.08 * self.trail, 1., 0.);
++        } else if self.status == AgentStatus::Done {
++            // Split at top center and meet at bottom center. Each half
++            // owns its interval, even as the fronts part and reunite.
++            let origin = ring.side_length(0) * 0.5 / ring.lap;
++            let spread = self.trail * 0.5;
++            let head = 0.84 * self.phase;
++            let rising = (head - spread, head, 0., 0.88);
++            let falling = (head, head + spread, 0.88, 0.);
++            for (a, b, low, high) in [rising, falling] {
++                let start = a.max(0.);
++                let end = b.min(0.5);
++                if end <= start {
++                    continue;
++                }
++                let alpha = |t| low + (high - low) * (t - a) / spread;
++                ramp(origin + start, origin + end, alpha(start), alpha(end));
++                ramp(origin - end, origin - start, alpha(end), alpha(start));
++            }
++        }
++    }
++}
++
++/// Clockwise arclength starting at the top left tangent. Each side owns
++/// its straight run and the circular arc turning into the following side.
++struct Ring {
++    bounds: Bounds<Pixels>,
++    radius: f32,
++    width: f32,
++    lap: f32,
++}
++
++impl Ring {
++    fn new(bounds: Bounds<Pixels>, radius: f32, width: f32) -> Option<Self> {
++        let w = f32::from(bounds.size.width);
++        let h = f32::from(bounds.size.height);
++        // Even a transient, tiny layout must leave a clear center.
++        let width = width.min((w.min(h) - 1.) * 0.5);
++        if width <= 0. {
++            return None;
++        }
++        let radius = radius.min(w.min(h) * 0.5);
++        let lap = 2. * (w + h - 4. * radius) + TAU * radius;
++        Some(Self {
++            bounds,
++            radius,
++            width,
++            lap,
++        })
++    }
++
++    fn extent(&self, side: usize) -> f32 {
++        if side.is_multiple_of(2) {
++            self.bounds.size.width.into()
++        } else {
++            self.bounds.size.height.into()
++        }
++    }
++
++    fn side_length(&self, side: usize) -> f32 {
++        self.extent(side) - 2. * self.radius
++    }
++
++    /// The same normalized position on the outer or inner boundary. Insets
++    /// subtract from the radius, not the arc center. With square corners a
++    /// side ends on the miter diagonal: adjacent sides share that edge.
++    fn point(&self, side: usize, arc: bool, t: f32, inset: f32) -> Point<Pixels> {
++        let r = (self.radius - inset).max(0.);
++        let tangent = inset + r;
++        let (u, v) = if arc {
++            let (sin, cos) = (FRAC_PI_2 * t).sin_cos();
++            (self.extent(side) - tangent + r * sin, tangent - r * cos)
++        } else {
++            (tangent + (self.extent(side) - 2. * tangent) * t, inset)
++        };
++        let b = self.bounds;
++        match side {
++            0 => point(b.left() + px(u), b.top() + px(v)),
++            1 => point(b.right() - px(v), b.top() + px(u)),
++            2 => point(b.right() - px(u), b.bottom() - px(v)),
++            _ => point(b.left() + px(v), b.bottom() - px(u)),
++        }
++    }
++
++    /// Break a ramp only where the direction of the perimeter changes. The
++    /// last arc connects directly to the first straight, including for a
++    /// trail that straddles phase zero.
++    fn spans(&self, start: f32, end: f32, mut visit: impl FnMut(usize, bool, f32, f32, f32, f32)) {
++        let length = (end - start) * self.lap;
++        if length <= 0. {
++            return;
++        }
++        let start = start.rem_euclid(1.) * self.lap;
++        let end = start + length;
++        for offset in [0., self.lap] {
++            let mut cursor = offset;
++            for side in 0..4 {
++                for (arc, len) in [
++                    (false, self.side_length(side)),
++                    (true, FRAC_PI_2 * self.radius),
++                ] {
++                    if cursor >= end {
++                        return;
++                    }
++                    let a = start.max(cursor);
++                    let b = end.min(cursor + len);
++                    if b > a {
++                        visit(
++                            side,
++                            arc,
++                            (a - cursor) / len,
++                            (b - cursor) / len,
++                            (a - start) / length,
++                            (b - start) / length,
++                        );
++                    }
++                    cursor += len;
++                }
++            }
++        }
++    }
++
++    fn ramp(&self, start: f32, end: f32, low: f32, high: f32, color: Hsla, window: &mut Window) {
++        let stop = |t, pos| linear_color_stop(color.opacity(low + (high - low) * t), pos);
++        self.spans(start, end, |side, arc, a, b, t0, t1| {
++            let angle = (side + 1) as f32 * 90. + if arc { 45. * (a + b) } else { 0. };
++            let gradient = linear_gradient(angle, stop(t0, 0.), stop(t1, 1.));
++            let p = |t, inset| self.point(side, arc, t, inset);
++            let outer_a = p(a, 0.);
++            let inner_b = p(b, self.width);
++            if !arc && self.radius >= self.width {
++                // The long straight runs need only one gradient quad each.
++                let rect = Bounds::from_corners(
++                    point(outer_a.x.min(inner_b.x), outer_a.y.min(inner_b.y)),
++                    point(outer_a.x.max(inner_b.x), outer_a.y.max(inner_b.y)),
++                );
++                window.paint_quad(fill(rect, gradient));
++                return;
++            }
++            let mut path = PathBuilder::fill();
++            path.move_to(outer_a);
++            let outer_b = p(b, 0.);
++            if arc {
++                let r = px(self.radius);
++                path.arc_to(point(r, r), px(0.), false, true, outer_b);
++            } else {
++                path.line_to(outer_b);
++            }
++            path.line_to(inner_b);
++            let inner_a = p(a, self.width);
++            if arc && self.radius > self.width {
++                let r = px(self.radius - self.width);
++                path.arc_to(point(r, r), px(0.), false, false, inner_a);
++            } else {
++                path.line_to(inner_a);
++            }
++            path.close();
++            if let Ok(path) = path.build() {
++                window.paint_path(path, gradient);
++            }
++        });
++    }
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/crates/sheprd-gpui/src/window/edge_light/tests.rs b/crates/sheprd-gpui/src/window/edge_light/tests.rs
+new file mode 100644
+index 000000000..aeeffd709
+--- /dev/null
++++ b/crates/sheprd-gpui/src/window/edge_light/tests.rs
+@@ -0,0 +1,121 @@
++#![allow(clippy::expect_used)]
++
++use super::{AgentStatus, FRAC_PI_2, Paint, Ring, WINDOW_RADIUS};
++use gpui::{Bounds, Pixels, Point, point, px, rgb, size};
++
++fn bounds(w: f32, h: f32) -> Bounds<Pixels> {
++    Bounds::new(point(px(11.), px(7.)), size(px(w), px(h)))
++}
++
++fn near(a: f32, b: f32) {
++    assert!((a - b).abs() < 0.001, "{a} != {b}");
++}
++
++fn distance(a: Point<Pixels>, b: Point<Pixels>) -> f32 {
++    f32::from(a.x - b.x).hypot(f32::from(a.y - b.y))
++}
++
++#[test]
++fn both_boundaries_join_smoothly_and_share_all_four_corner_centers() {
++    let bounds = bounds(691., 303.);
++    for width in [1., 5., 12.] {
++        let ring = Ring::new(bounds, WINDOW_RADIUS, width).expect("drawable bounds");
++        for side in 0..4 {
++            for inset in [0., width] {
++                let straight_end = ring.point(side, false, 1., inset);
++                let next_start = ring.point((side + 1) % 4, false, 0., inset);
++                near(
++                    distance(straight_end, ring.point(side, true, 0., inset)),
++                    0.,
++                );
++                near(distance(ring.point(side, true, 1., inset), next_start), 0.);
++            }
++            let center = ring.point(side, true, 0., WINDOW_RADIUS);
++            for t in [0., 0.25, 0.5, 0.75, 1.] {
++                let outer = ring.point(side, true, t, 0.);
++                let inner = ring.point(side, true, t, width);
++                near(distance(center, outer), WINDOW_RADIUS);
++                near(distance(center, inner), WINDOW_RADIUS - width);
++                near(distance(outer, inner), width);
++            }
++        }
++    }
++}
++
++#[test]
++fn square_fullscreen_ring_miters_without_overlapping_corners() {
++    let bounds = bounds(800., 500.);
++    let ring = Ring::new(bounds, 0., 8.).expect("drawable bounds");
++    assert_eq!(ring.point(0, false, 1., 0.), bounds.top_right());
++    let inner_corner = point(bounds.right() - px(8.), bounds.top() + px(8.));
++    assert_eq!(ring.point(0, false, 1., 8.), inner_corner);
++    for side in 0..4 {
++        for inset in [0., 8.] {
++            assert_eq!(
++                ring.point(side, false, 1., inset),
++                ring.point((side + 1) % 4, false, 0., inset),
++            );
++        }
++    }
++    ring.spans(0., 1., |_, arc, _, _, _, _| assert!(!arc));
++}
++
++#[test]
++fn trail_progress_is_continuous_across_the_lap_seam_and_scales_with_length() {
++    let ring = Ring::new(bounds(841., 397.), WINDOW_RADIUS, 5.).expect("drawable bounds");
++    for trail in [0.05, 0.16, 0.5] {
++        let mut previous = None;
++        let mut progress = 0.;
++        let mut length = 0.;
++        ring.spans(0.01 - trail, 0.01, |side, arc, a, b, t0, t1| {
++            let start = ring.point(side, arc, a, 0.);
++            if let Some(end) = previous {
++                near(distance(end, start), 0.);
++            }
++            previous = Some(ring.point(side, arc, b, 0.));
++            near(progress, t0);
++            assert!(t1 > t0);
++            progress = t1;
++            length += (b - a)
++                * if arc {
++                    FRAC_PI_2 * ring.radius
++                } else {
++                    ring.side_length(side)
++                };
++        });
++        near(progress, 1.);
++        near(length, trail * ring.lap);
++    }
++}
++
++#[test]
++fn narrow_layout_preserves_a_clear_center() {
++    let ring = Ring::new(bounds(14., 40.), WINDOW_RADIUS, 12.).expect("drawable bounds");
++    near(ring.radius, 7.);
++    near(ring.width, 6.5);
++    assert!(Ring::new(bounds(0., 100.), WINDOW_RADIUS, 12.).is_none());
++}
++
++#[test]
++fn custom_color_keeps_two_attention_beats_and_a_quieter_idle_breath() {
++    let tint = rgb(0x9324db).into();
++    let alpha = |status, phase| {
++        Paint {
++            status,
++            track: tint,
++            light: tint,
++            radius: WINDOW_RADIUS,
++            width: 5.,
++            trail: 0.16,
++            phase,
++        }
++        .track_color()
++        .a
++    };
++    let first = alpha(AgentStatus::Blocked, 0.15);
++    let second = alpha(AgentStatus::Blocked, 0.42);
++    let trough = alpha(AgentStatus::Blocked, 0.29);
++    assert!(first > second && second > trough);
++    let breath = alpha(AgentStatus::Idle, 0.5);
++    assert!(breath > alpha(AgentStatus::Idle, 0.) && breath < trough);
++}

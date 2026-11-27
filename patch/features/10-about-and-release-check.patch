@@ -1,0 +1,679 @@
+diff --git a/README.md b/README.md
+index d089cc345..b5c546b21 100644
+--- a/README.md
++++ b/README.md
+@@ -4,6 +4,10 @@
+ 
+ <h1 align="center">Sheprd</h1>
+ 
++**SheprdPK — version 2026.11.12** · [English](README_en.md) · [Changelog du fork](docs/pk/CHANGELOG.md)
++
++La barre Moonframe reprend les quotas et les ressources de la vue classique. Le panneau Git permet de choisir un dépôt dans un dossier parent. Le bouton **Details** place le panneau à droite, le masque, puis le place à gauche entre les workspaces et les onglets. [Documentation Moonframe](docs/moonframe.md) · [Soutenir le fork sur Ko-fi](https://ko-fi.com/pouark).
++
+ <p align="center">
+   <a href="https://github.com/sheprd-labs/sheprd/actions/workflows/ci.yml"><img src="https://github.com/sheprd-labs/sheprd/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+   <a href="https://discord.gg/GE4JRp8kaX"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Join the Sheprd Discord"></a>
+diff --git a/README_en.md b/README_en.md
+new file mode 100644
+index 000000000..2929bbd84
+--- /dev/null
++++ b/README_en.md
+@@ -0,0 +1,5 @@
++# SheprdPK — version 2026.11.12
++
++[Français et documentation amont](README.md) · [Fork changelog](docs/pk/CHANGELOG.md)
++
++The Moonframe status bar uses the classic provider quotas and resource meters. The Git sidebar lets you select a checkout inside a parent folder. The **Details** button puts the pane on the right, hides it, then puts it on the left between the workspaces and the tabs. [Moonframe documentation](docs/moonframe.md) · [Support the fork on Ko-fi](https://ko-fi.com/pouark).
+diff --git a/crates/sheprd-gpui/README.md b/crates/sheprd-gpui/README.md
+index ff6d79bb7..23ff6a205 100644
+--- a/crates/sheprd-gpui/README.md
++++ b/crates/sheprd-gpui/README.md
+@@ -1228,12 +1228,28 @@ order then follows Herdr's `ui.agent_panel_sort` (`priority` or `grouped`)
+ unless it was toggled earlier or a plugin sets the agent view, which keeps the
+ header shown while that view is active.
+ 
++Turn on **Show Changed panel** in **Settings > Sidebar** to keep the
++**Changed** file list beside the terminals. It follows the focused local Git
++checkout and shows its uncommitted files with added and removed line counts.
++The panel can also hold sections from Sheprd mods, and **Toggle Mod Panel**
++hides or shows the whole panel. The same setting is available as top-level
++`show_changes_panel`.
++
+ Agents list in their own section below Spaces by default. Set top-level
+ `agents_placement = "nested"`, or pick **Under workspaces** for **Agents
+ placement** in **Settings > Sidebar**, to list each agent under the workspace
+ it runs in instead; Spaces then takes the full sidebar height. The collapsed
+ rail keeps its own agents section either way.
+ 
++The sidebar detects a project hub when a workspace's folder has its own open
++workspace and at least two direct child workspaces that are Git repositories.
++It also detects the naming form `Chrome` with `Chrome_one` and `Chrome_two`,
++whether or not each child is a repository. The folder workspace becomes one
++foldable row with those project workspaces indented below it; its arrow hides
++or shows exactly those direct children, while linked worktrees keep their
++existing grouping. `[sidebar] workspace_groups` adds folders to this hierarchy
++when neither automatic rule fits.
++
+ A search field at the top of the sidebar finds devices, worktrees, and
+ branches by name; while it holds text, results grouped by kind replace the
+ spaces list. Up and Down move through them, Enter opens one, and Escape
+@@ -4270,6 +4286,9 @@ Ctrl+Shift+U is left unbound for
+   end on one-line rows, Compact included. Minimal rows leave them off. They
+   appear only while the daemon's `[ui.sidebar.spaces]` rows name `git_status`,
+   as its defaults do, because the daemon computes them only then.
++  Compact shows a selected local count on the project's first line, beside its
++  name; it remains visible even though Compact otherwise omits the second,
++  pull-request count line.
+ - With several hosts listed, the Spaces list groups workspaces under a row per
+   host, and the row of the host whose workspaces are at the top of the
+   scrolled list stays pinned there, so you can always see which machine they
+diff --git a/crates/sheprd-gpui/locales/en-US/about.ftl b/crates/sheprd-gpui/locales/en-US/about.ftl
+index 7dfeb3efd..eb4477b9c 100644
+--- a/crates/sheprd-gpui/locales/en-US/about.ftl
++++ b/crates/sheprd-gpui/locales/en-US/about.ftl
+@@ -3,6 +3,17 @@
+ 
+ # $version is the app's version, such as "0.42.0".
+ about-version = Version { $version }
++# A build made from source has no release version; it names its commit instead.
++# $commit is the short Git hash, such as "2f5a65a".
++about-dev-commit = Dev build · { $commit }
++about-dev-build = Dev build
++# The read-only official release check a dev build shows.
++about-official-latest = Latest official: { $version }
++about-official-prerelease = Latest official: { $version } (pre-release)
++about-official-checking = Checking the latest official release…
++about-official-failed = Latest official release: check failed
++about-official-none = Latest official: none published
++about-official-check = Check again
+ about-summary = Native workspace for terminals and AI agents, powered by Herdr and herdr-core.
+ about-unaffiliated = An independent project, not affiliated with or endorsed by herdr.dev.
+ # The link to the app's own site.
+diff --git a/crates/sheprd-gpui/src/about.rs b/crates/sheprd-gpui/src/about.rs
+index 40127507b..f688b6d6a 100644
+--- a/crates/sheprd-gpui/src/about.rs
++++ b/crates/sheprd-gpui/src/about.rs
+@@ -1,9 +1,13 @@
+ //! Classic macOS-style About box: build identity only. It reads embedded build
+-//! constants, never the daemon or the network; links open in the browser.
++//! constants, never the daemon; links open in the browser. A dev build has no
++//! release identity for the updater, so it also shows a read-only check of the
++//! official releases, fetched off the UI thread.
+ // i18n: migrated
+ use crate::i18n::fl;
+ use crate::{SheprdWindow, menu::Page};
+ use gpui::{prelude::*, *};
++use sheprd_updater::OfficialRelease;
++use std::sync::mpsc::{Receiver, TryRecvError};
+ use std::sync::{Arc, LazyLock};
+ 
+ pub(super) const WEBSITE: &str = "https://herdr.dev/";
+@@ -24,11 +28,121 @@ static ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
+     ))
+ });
+ 
++/// What About knows about the official releases. A dev build carries no
++/// release version, so the updater never starts; this check only reads where
++/// upstream is. The request runs on its own thread and the window polls.
++#[derive(Default)]
++pub(crate) struct OfficialCheck {
++    rx: Option<Receiver<sheprd_updater::Result<Vec<OfficialRelease>>>>,
++    /// Fetched once per run unless the user asks again, so opening About does
++    /// not burn the anonymous GitHub quota.
++    started: bool,
++    state: OfficialState,
++}
++
++#[derive(Default)]
++enum OfficialState {
++    #[default]
++    Idle,
++    /// The request is in flight. Unit tests never start one, so the variant
++    /// is only constructed outside them.
++    #[cfg_attr(test, allow(dead_code))]
++    Checking,
++    Ready(Vec<OfficialRelease>),
++    Failed,
++}
++
++impl OfficialCheck {
++    pub(crate) fn summary(&self) -> String {
++        match &self.state {
++            OfficialState::Idle | OfficialState::Checking => fl!("about-official-checking"),
++            OfficialState::Failed => fl!("about-official-failed"),
++            OfficialState::Ready(releases) => releases.first().map_or_else(
++                || fl!("about-official-none"),
++                |release| {
++                    if release.prerelease {
++                        fl!("about-official-prerelease", version = release.tag.clone())
++                    } else {
++                        fl!("about-official-latest", version = release.tag.clone())
++                    }
++                },
++            ),
++        }
++    }
++
++    pub(super) fn start_once(&mut self) {
++        if self.started {
++            return;
++        }
++        self.started = true;
++        self.start();
++    }
++
++    pub(super) fn start(&mut self) {
++        if matches!(self.state, OfficialState::Checking) {
++            return;
++        }
++        // Unit tests never reach GitHub: they seed the state instead.
++        #[cfg(test)]
++        {
++            self.started = true;
++        }
++        #[cfg(not(test))]
++        {
++            let (sender, receiver) = std::sync::mpsc::channel();
++            let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
++            let spawned = std::thread::Builder::new()
++                .name("sheprd-official-releases".into())
++                .spawn(move || {
++                    let result = sheprd_updater::official_releases(&cancel);
++                    let _ = sender.send(result);
++                });
++            if spawned.is_ok() {
++                self.rx = Some(receiver);
++                self.state = OfficialState::Checking;
++            } else {
++                self.state = OfficialState::Failed;
++            }
++        }
++    }
++
++    #[cfg(test)]
++    pub(super) fn seed(&mut self, releases: Vec<OfficialRelease>) {
++        self.started = true;
++        self.rx = None;
++        self.state = OfficialState::Ready(releases);
++    }
++
++    /// True when the shown line changed, so the window repaints.
++    pub(super) fn poll(&mut self) -> bool {
++        let Some(receiver) = &self.rx else {
++            return false;
++        };
++        match receiver.try_recv() {
++            Ok(result) => {
++                self.rx = None;
++                self.state = match result {
++                    Ok(releases) => OfficialState::Ready(releases),
++                    Err(_) => OfficialState::Failed,
++                };
++                true
++            }
++            Err(TryRecvError::Empty) => false,
++            Err(TryRecvError::Disconnected) => {
++                self.rx = None;
++                self.state = OfficialState::Failed;
++                true
++            }
++        }
++    }
++}
++
+ impl SheprdWindow {
+     pub(super) fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+         if !self.open_menu(window, cx) {
+             return;
+         }
++        self.about_official.start_once();
+         self.menu.page = Some(Page::About);
+     }
+ 
+@@ -36,6 +150,10 @@ impl SheprdWindow {
+         let font = &self.config.ui;
+         let theme = &self.theme;
+         let muted = rgb(theme.muted);
++        #[cfg(feature = "moonframe")]
++        let version = crate::luau_window::pk_version();
++        #[cfg(not(feature = "moonframe"))]
++        let version = crate::APP_VERSION;
+         div()
+             .debug_selector(|| "about".into())
+             .flex()
+@@ -64,8 +182,9 @@ impl SheprdWindow {
+                 div()
+                     .debug_selector(|| "about-version".into())
+                     .text_color(muted)
+-                    .child(fl!("about-version", version = crate::APP_VERSION)),
++                    .child(fl!("about-version", version = version)),
+             )
++            .children(self.render_about_dev(theme, cx))
+             .child(
+                 div()
+                     .debug_selector(|| "about-summary".into())
+@@ -93,6 +212,10 @@ impl SheprdWindow {
+                     // i18n: data
+                     .child(self.about_link("about-repository", "GitHub", REPOSITORY)),
+             )
++            .when(cfg!(feature = "moonframe"), |about| {
++                // i18n: data
++                about.child(self.about_link("about-support", "Ko-fi", "https://ko-fi.com/pouark"))
++            })
+             .child(
+                 div()
+                     .debug_selector(|| "about-copyright".into())
+@@ -136,6 +259,62 @@ impl SheprdWindow {
+             )
+     }
+ 
++    /// A dev build has no release number and no updater: name the commit it
++    /// came from and where the official releases stand, read-only.
++    fn render_about_dev(
++        &self,
++        theme: &crate::config::Theme,
++        cx: &mut Context<Self>,
++    ) -> Option<Div> {
++        (crate::APP_VERSION == "dev").then(|| {
++            let muted = rgb(theme.muted);
++            let identity = match crate::constants::BUILD_COMMIT.filter(|commit| !commit.is_empty())
++            {
++                Some(commit) => fl!("about-dev-commit", commit = commit),
++                None => fl!("about-dev-build"),
++            };
++            div()
++                .debug_selector(|| "about-dev".into())
++                .flex()
++                .flex_col()
++                .items_center()
++                .gap(px(2.))
++                .pt(px(4.))
++                .text_size(px(self.config.ui.size * 0.85))
++                .text_color(muted)
++                .child(
++                    div()
++                        .debug_selector(|| "about-dev-identity".into())
++                        .child(identity),
++                )
++                .child(
++                    div()
++                        .debug_selector(|| "about-official".into())
++                        .flex()
++                        .items_center()
++                        .gap(px(8.))
++                        .pt(px(2.))
++                        .child(self.about_official.summary())
++                        .child(
++                            div()
++                                .id("about-official-check")
++                                .debug_selector(|| "about-official-check".into())
++                                .cursor_pointer()
++                                .text_color(crate::menu::accent(theme))
++                                .border_b_1()
++                                .border_color(transparent_black())
++                                .hover(|style| style.border_color(crate::menu::accent(theme)))
++                                .child(fl!("about-official-check"))
++                                .on_click(cx.listener(|this, _, _, cx| {
++                                    cx.stop_propagation();
++                                    this.about_official.start();
++                                    cx.notify();
++                                })),
++                        ),
++                )
++        })
++    }
++
+     /// Worktree builds are throwaway; name the branch that produced this one.
+     fn render_about_build(&self, theme: &crate::config::Theme) -> Option<Div> {
+         (env!("HERDR_BUILD_WORKTREE") == "1").then(|| {
+@@ -176,6 +355,9 @@ impl SheprdWindow {
+         div()
+             .id(id)
+             .debug_selector(move || id.into())
++            .role(Role::Link)
++            .tab_index(0)
++            .focus_visible(|style| style.underline())
+             .flex_none()
+             .flex()
+             .items_center()
+diff --git a/crates/sheprd-gpui/src/about/tests.rs b/crates/sheprd-gpui/src/about/tests.rs
+index 199700e6e..befb93933 100644
+--- a/crates/sheprd-gpui/src/about/tests.rs
++++ b/crates/sheprd-gpui/src/about/tests.rs
+@@ -109,3 +109,35 @@ fn the_in_app_menu_opens_the_about_box(cx: &mut TestAppContext) {
+     cx.simulate_click(row.center(), Modifiers::default());
+     view.read_with(cx, |view, _| assert_eq!(view.menu.page, Some(Page::About)));
+ }
++
++#[gpui::test]
++fn a_dev_build_names_its_commit_and_the_official_release(cx: &mut TestAppContext) {
++    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
++    cx.update(|window, cx| {
++        view.update(cx, |view, cx| {
++            view.about_official.seed(vec![OfficialRelease {
++                // i18n: data
++                tag: "20261118.1".into(),
++                prerelease: false,
++                // i18n: data
++                published_at: "2026-11-18T10:00:00Z".into(),
++            }]);
++            view.open_about(window, cx);
++        })
++    });
++    cx.update(|window, cx| window.draw(cx).clear(cx));
++    if crate::APP_VERSION == "dev" {
++        let identity = cx.debug_bounds("about-dev-identity").unwrap();
++        let official = cx.debug_bounds("about-official").unwrap();
++        let check = cx.debug_bounds("about-official-check").unwrap();
++        let version = cx.debug_bounds("about-version").unwrap();
++        let summary = cx.debug_bounds("about-summary").unwrap();
++        assert!(version.bottom() <= identity.top());
++        assert!(identity.bottom() <= official.top());
++        assert!(official.bottom() <= summary.top());
++        assert!(check.left() >= official.left());
++    } else {
++        // A release build carries its version; no dev block is drawn.
++        assert!(cx.debug_bounds("about-dev").is_none());
++    }
++}
+diff --git a/crates/sheprd-gpui/src/update_panel.rs b/crates/sheprd-gpui/src/update_panel.rs
+index ccc3305d0..df64975ee 100644
+--- a/crates/sheprd-gpui/src/update_panel.rs
++++ b/crates/sheprd-gpui/src/update_panel.rs
+@@ -214,6 +214,7 @@ pub(crate) fn download_caption(state: &State) -> Option<(String, Option<String>)
+ 
+ #[derive(Clone, Copy)]
+ enum UpdateAction {
++    CheckOfficial,
+     Check,
+     Download,
+     Install,
+@@ -256,6 +257,30 @@ impl SheprdWindow {
+             version: "9999.0.0".into(),
+             notes: crate::updater::PREVIEW_NOTES.into(),
+         });
++        if self.read_only_update_check() {
++            self.about_official.start();
++        }
++    }
++
++    fn read_only_update_check(&self) -> bool {
++        cfg!(feature = "moonframe")
++            && self.update_preview.is_none()
++            && APP_VERSION == "dev"
++            && matches!(self.updater.state(), State::Disabled(_))
++    }
++
++    #[cfg(feature = "moonframe")]
++    pub(crate) fn check_from_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
++        self.open_app_update(false, window, cx);
++        if self.menu.page == Some(Page::AppUpdate)
++            && matches!(
++                self.updater.state(),
++                State::Idle | State::Current | State::Error(_)
++            )
++        {
++            self.updater.check();
++            cx.notify();
++        }
+     }
+ 
+     pub(super) fn render_app_update(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+@@ -263,10 +288,18 @@ impl SheprdWindow {
+         let theme = &self.theme;
+         let accent = crate::menu::accent(theme);
+         let state = self.update_preview.as_ref().unwrap_or(self.updater.state());
++        let read_only = self.read_only_update_check();
++        let installed_version = APP_VERSION;
++        #[cfg(feature = "moonframe")]
++        let installed_version = if read_only {
++            crate::luau_window::pk_version()
++        } else {
++            installed_version
++        };
+         let (message, action) = match state {
+             State::Disabled(reason) => (
+                 fl!("update-panel-disabled", reason = reason.localize()),
+-                None,
++                read_only.then_some(UpdateAction::CheckOfficial),
+             ),
+             State::Idle => (fl!("update-panel-idle"), Some(UpdateAction::Check)),
+             State::Checking => (fl!("update-panel-checking"), Some(UpdateAction::Cancel)),
+@@ -410,7 +443,7 @@ impl SheprdWindow {
+                             [
+                                 (
+                                     fl!("update-panel-current-version"),
+-                                    APP_VERSION.to_owned(),
++                                    installed_version.to_owned(),
+                                     "app-update-current-version",
+                                 ),
+                                 (
+@@ -420,6 +453,9 @@ impl SheprdWindow {
+                                 ),
+                             ]
+                             .into_iter()
++                            .filter(|(_, _, selector)| {
++                                !read_only || *selector != "app-update-latest-version"
++                            })
+                             .map(|(label, value, selector)| {
+                                 div()
+                                     .flex()
+@@ -443,7 +479,19 @@ impl SheprdWindow {
+                             }),
+                         ),
+                     )
+-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(message))
++                    .when(read_only, |body| {
++                        body.child(
++                            div()
++                                .debug_selector(|| "app-update-official-result".into())
++                                .font_weight(FontWeight::SEMIBOLD)
++                                .child(self.about_official.summary()),
++                        )
++                    })
++                    .child(
++                        div()
++                            .when(!read_only, |text| text.font_weight(FontWeight::SEMIBOLD))
++                            .child(message),
++                    )
+                     // Only when there is something to read: a release published
+                     // without notes leaves the dialog exactly as it was.
+                     .when_some(
+@@ -561,7 +609,7 @@ impl SheprdWindow {
+                 UpdateAction::Check if matches!(state, State::Error(_)) => {
+                     fl!("update-panel-retry")
+                 }
+-                UpdateAction::Check => fl!("update-panel-check"),
++                UpdateAction::Check | UpdateAction::CheckOfficial => fl!("update-panel-check"),
+                 UpdateAction::Download => fl!("update-panel-download"),
+                 UpdateAction::Install => fl!("update-panel-install"),
+                 UpdateAction::Upgrade => fl!("update-panel-upgrade"),
+@@ -593,6 +641,9 @@ impl SheprdWindow {
+                         } else {
+                             // A mailbox transition cannot turn a stale Download click into approval.
+                             match (action, this.updater.state()) {
++                                (UpdateAction::CheckOfficial, State::Disabled(_)) => {
++                                    this.about_official.start();
++                                }
+                                 (
+                                     UpdateAction::Check,
+                                     State::Idle | State::Current | State::Error(_),
+diff --git a/crates/sheprd-gpui/src/update_panel/tests.rs b/crates/sheprd-gpui/src/update_panel/tests.rs
+index da3980686..4eb972126 100644
+--- a/crates/sheprd-gpui/src/update_panel/tests.rs
++++ b/crates/sheprd-gpui/src/update_panel/tests.rs
+@@ -1 +1,26 @@
+ mod en_xa;
++
++#[cfg(feature = "moonframe")]
++#[gpui::test]
++fn status_update_opens_the_update_panel(cx: &mut gpui::TestAppContext) {
++    use crate::{
++        menu::Page,
++        sidebar::layout_tests::{fixture_window, full_draw},
++    };
++
++    let (view, cx) = cx.add_window_view(fixture_window);
++    cx.update(|window, cx| {
++        view.update(cx, |view, cx| view.check_from_status(window, cx));
++    });
++    cx.update(|window, cx| {
++        assert_eq!(view.read(cx).menu.page, Some(Page::AppUpdate));
++        assert!(view.read(cx).update_preview.is_none());
++        full_draw(window, cx).clear(cx);
++    });
++    assert!(cx.debug_bounds("app-update-panel").is_some());
++    assert!(cx.debug_bounds("about").is_none());
++    assert_eq!(
++        cx.debug_bounds("app-update-official-result").is_some(),
++        crate::APP_VERSION == "dev"
++    );
++}
+diff --git a/crates/sheprd-updater/src/lib.rs b/crates/sheprd-updater/src/lib.rs
+index cb56cf678..5dbdc94a2 100644
+--- a/crates/sheprd-updater/src/lib.rs
++++ b/crates/sheprd-updater/src/lib.rs
+@@ -22,6 +22,7 @@ mod install;
+ #[cfg(target_os = "linux")]
+ mod linux;
+ mod release;
++pub use release::{OfficialRelease, official_releases};
+ #[cfg(not(unix))]
+ mod unsupported;
+ #[cfg(unix)]
+diff --git a/crates/sheprd-updater/src/release.rs b/crates/sheprd-updater/src/release.rs
+index 8caa46bae..ac9e217a3 100644
+--- a/crates/sheprd-updater/src/release.rs
++++ b/crates/sheprd-updater/src/release.rs
+@@ -625,6 +625,46 @@ pub(super) fn check(
+     )
+ }
+ 
++/// One published official release, read-only. A dev build carries no release
++/// identity, so the updater stays off; About still says where upstream is.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct OfficialRelease {
++    pub prerelease: bool,
++    pub tag: String,
++    /// GitHub's ISO timestamp, empty when the release has none.
++    pub published_at: String,
++}
++
++/// The newest official releases (pre-releases included), newest first.
++/// Blocking: run it on a worker thread, never on the UI thread.
++pub fn official_releases(cancel: &AtomicBool) -> Result<Vec<OfficialRelease>> {
++    #[derive(Deserialize)]
++    struct Raw {
++        tag_name: String,
++        #[serde(default)]
++        prerelease: bool,
++        #[serde(default)]
++        published_at: Option<String>,
++    }
++    let body = read_bounded(
++        request(RELEASES_URL, RequestProfile::Metadata, cancel)?
++            .into_body()
++            .into_reader(),
++        RELEASE_LIST_LIMIT,
++        cancel,
++    )?;
++    let raw: Vec<Raw> = serde_json::from_slice(&body).map_err(Error::ReleaseJson)?;
++    Ok(raw
++        .into_iter()
++        .filter(|release| !release.tag_name.trim().is_empty())
++        .map(|release| OfficialRelease {
++            tag: release.tag_name,
++            prerelease: release.prerelease,
++            published_at: release.published_at.unwrap_or_default(),
++        })
++        .collect())
++}
++
+ /// Inject only transport, so offline fixtures exercise the complete production
+ /// selection/authentication path rather than a second implementation of it.
+ fn check_with(
+diff --git a/docs/pk/CHANGELOG.md b/docs/pk/CHANGELOG.md
+new file mode 100644
+index 000000000..b27f5f9ba
+--- /dev/null
++++ b/docs/pk/CHANGELOG.md
+@@ -0,0 +1,79 @@
++# SheprdPK changelog
++
++Local fork versions; upstream release notes are generated separately.
++
++## [2026.11.12] - 2026-11-25
++
++### Fixed
++
++- Keep the legacy UI profile out of the official app and isolate SheprdPK preferences and tabs for side-by-side use.
++
++## [2026.11.11] - 2026-11-25
++
++### Fixed
++
++- Give SheprdPK its own UI settings, browser tabs and window state, independent of the official app.
++
++## [2026.11.10] - 2026-11-25
++
++### Fixed
++
++- Route SheprdPK's macOS launcher and CLI to their own control socket so launching PK does not bring up the official window.
++
++## [2026.11.09] - 2026-11-25
++
++### Changed
++
++- Integrate upstream Sheprd `v20261123.1` while keeping the PK profiles, project groups, movable Details pane and native Moonframe indicators.
++
++## [2026.11.08] - 2026-11-24
++
++### Fixed
++
++- Closing a project from its menu removes its row from Spaces, and a retained project row offers "Remove from list".
++
++## [2026.11.07] - 2026-11-24
++
++### Fixed
++
++- `update-app.sh` reads the project changelog at the repository root after the umbrella grouping.
++
++## [2026.11.06] - 2026-11-24
++
++### Changed
++
++- SheprdPK lives in one umbrella repository now: this fork is its `vendor/` submodule and the local profiles sit beside it as `patch/`.
++
++## [2026.11.05] - 2026-11-24
++
++### Added
++
++- The Details button moves the column on each click: right of the tabs, hidden, then left between the workspaces and the tabs. The choice is kept.
++
++### Fixed
++
++- Give the native status metrics the bar's full height, so quotas, resources and the keep-awake cup show.
++
++## [2026.11.04] - 2026-11-24
++
++### Fixed
++
++- Restore the Moonframe status bar after native metrics become available at startup.
++
++## [2026.11.03] - 2026-11-24
++
++### Fixed
++
++- Show the read-only check for official releases in the App Updates panel instead of About.
++
++## [2026.11.02] - 2026-11-24
++
++### Added
++
++- Browse the changes, branch, and history of each Git checkout in a local parent folder.
++- Open About or check for updates from the status bar version menu.
++
++### Fixed
++
++- Share the classic status bar's provider usage, system resources and steaming keep-awake cup with Moonframe.
++- Pass Tab and Shift-Tab to the focused terminal rather than navigating the window.
