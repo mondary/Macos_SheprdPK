@@ -19,6 +19,18 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.14] - 2026-11-30
+
+### Added
+
+- Bouton Reveal dans l’onglet Files du panneau Details : ouvre le dossier parcouru dans le Finder, sans avoir besoin de Git.
+
+## [2026.11.13] - 2026-11-30
+
+### Fixed
+
+- L’indicateur Orca des projets groupés repasse à gauche du nom, comme sur toutes les lignes.
+
 ## [2026.11.12] - 2026-11-25
 
 ### Fixed
