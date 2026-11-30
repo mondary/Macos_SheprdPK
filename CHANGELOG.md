@@ -19,6 +19,13 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.15] - 2026-11-30
+
+### Fixed
+
+- L’onglet Files du panneau Details suit de nouveau le dossier du workspace focalisé : le provider files interroge l’app SheprdPK en cours, plus l’app officielle ni des snapshots périmés.
+- La copie locale du profil Details est resynchronisée avec le panneau compilé : le bouton Reveal de l’onglet Files est actif.
+
 ## [2026.11.14] - 2026-11-30
 
 ### Added
