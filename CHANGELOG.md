@@ -19,6 +19,12 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.20] - 2026-12-01
+
+### Added
+
+- Ajout d'une option dans les réglages pour activer Keep Awake automatiquement au lancement de Sheprd.
+
 ## [2026.11.19] - 2026-12-01
 
 ### Fixed
