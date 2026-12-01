@@ -19,6 +19,12 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.22] - 2026-12-01
+
+### Changed
+
+- Clarification des vues Spaces et Groups, affichage des membres même lorsque leurs workspaces sont fermés, et création de groupes depuis le dossier focalisé avec rattachement des projets ouverts.
+
 ## [2026.11.21] - 2026-12-01
 
 ### Added
