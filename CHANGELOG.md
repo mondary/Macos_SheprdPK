@@ -19,6 +19,12 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.21] - 2026-12-01
+
+### Added
+
+- Ajout du déplacement d'un panneau vers la droite, la gauche, le haut ou le bas depuis son menu contextuel.
+
 ## [2026.11.20] - 2026-12-01
 
 ### Added
