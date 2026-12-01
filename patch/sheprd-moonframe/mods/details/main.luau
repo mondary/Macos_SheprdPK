@@ -483,6 +483,14 @@ return mod {
 			github = graph and graph.github ~= "" and graph.github or nil
 		end
 
+		-- The Files tree marks the files it knows from the changes above.
+		local change_by_path = {}
+		for _, change in changes do
+			if type(change.path) == "string" then
+				change_by_path[change.path] = change
+			end
+		end
+
 		local agent_rows = {}
 		for _, agent in sheprd.agents do
 			-- Agents come from every listed device; the focused worktree is the
@@ -698,6 +706,7 @@ return mod {
 					fallback = "file-text"
 					lead = ui.row { width = 14 }
 				end
+				local change = if at.entry.dir then nil else change_by_path[at.path]
 				return ui.row {
 					class = classes,
 					align = "center",
@@ -708,6 +717,13 @@ return mod {
 					lead,
 					material_image(image) or ui.icon { name = fallback, size = "small" },
 					ui.text { at.entry.name, truncate = true },
+					if change then ui.spacer() else false,
+					if change and change.added and change.added ~= "0"
+						then ui.text { `+{change.added}`, size = "small", style = { color = theme.added or theme.success } }
+						else false,
+					if change and change.removed and change.removed ~= "0"
+						then ui.text { `-{change.removed}`, size = "small", style = { color = theme.removed or theme.danger } }
+						else false,
 				}
 			end
 			local root_row = ui.row {

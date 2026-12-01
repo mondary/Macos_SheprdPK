@@ -19,6 +19,13 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.18] - 2026-12-01
+
+### Fixed
+
+- La barre du bas repasse sur la barre native de la nouvelle base : Details est accessible dans la barre de titre, et les métriques CPU/GPU, le café (Keep Awake) et la version PK avec mise à jour fonctionnent.
+- L’onglet Files affiche les lignes ajoutées et supprimées par fichier (`+N` / `−M`) en plus de l’onglet Git.
+
 ## [2026.11.17] - 2026-11-30
 
 ### Fixed
