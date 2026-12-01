@@ -19,6 +19,12 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.26] - 2026-12-01
+
+### Fixed
+
+- Le déplacement directionnel des panneaux se base maintenant sur le voisin spatial réel et fonctionne aussi lorsque le panneau cliqué a le focus.
+
 ## [2026.11.25] - 2026-12-01
 
 ### Changed
