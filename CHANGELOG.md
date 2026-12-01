@@ -19,6 +19,17 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.33] - 2026-12-01
+
+### Added
+
+- Retour du graphe de commits dans l'historique Details natif, avec des commits structurés fournis par le provider.
+- Sections Changes et History redimensionnables.
+
+### Fixed
+
+- Hauteur et padding identiques pour chaque ligne Files : dossiers et fichiers sont espacés régulièrement.
+
 ## [2026.11.32] - 2026-12-01
 
 ### Fixed
