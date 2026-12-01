@@ -401,7 +401,7 @@ return mod {
 		local sends = {
 			{ to = "provider:gitcounts", msg = { workspace = focused.id, label = focused.label } },
 		}
-		local scope = focused.local_cwd
+		local scope = focused.local_folder or focused.local_cwd
 		if state.git_scope ~= scope then
 			state.git_scope = scope
 			state.repository = nil
@@ -453,7 +453,7 @@ return mod {
 		local graph = app.gitgraph
 		local commits = graph and graph.commits or {}
 		local github = graph and type(graph.github) == "string" and graph.github ~= "" and graph.github or nil
-		local scope = focused.local_cwd
+		local scope = focused.local_folder or focused.local_cwd
 		local repositories = app.repositories
 		local scoped = scope and repositories and repositories.scope == scope and repositories or nil
 		local selected = scoped and scoped.selected or nil

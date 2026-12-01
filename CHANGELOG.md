@@ -19,6 +19,19 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.17] - 2026-11-30
+
+### Fixed
+
+- La colonne Details est de nouveau visible sur la base `upstream/main` : Moonframe tools et le panneau Details sont actifs par défaut, le profil suit `local_folder`, et le provider multi-dépôts est rétabli.
+
+## [2026.11.16] - 2026-11-30
+
+### Changed
+
+- SheprdPK repose désormais sur `upstream/main` : les groupes, la rétention des projets, le panneau Details, le panneau Changed, l’Edge Lighting et les marques Orca viennent de l’amont, qui reprend le travail du fork.
+- Seule la couche PK reste : profil Moonframe séparé, socket de contrôle, réglages UI, onglets et état de fenêtre, lien de soutien Ko-fi et version PK.
+
 ## [2026.11.15] - 2026-11-30
 
 ### Fixed
