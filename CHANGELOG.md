@@ -19,6 +19,12 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.28] - 2026-12-01
+
+### Fixed
+
+- Suppression des propriétés de layout et de l'icône non prises en charge qui affichaient des triangles d'avertissement dans l'historique Details et New Group.
+
 ## [2026.11.27] - 2026-12-01
 
 ### Fixed
