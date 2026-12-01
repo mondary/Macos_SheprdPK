@@ -19,6 +19,12 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.19] - 2026-12-01
+
+### Fixed
+
+- Les icônes Material reviennent dans les onglets Files et Git : le provider cherchait le pack dans le dossier de config de l’app officielle (supprimé lors de la séparation PK) ; les 175 PNG du pack sont désormais embarqués dans le profil `sheprd-moonframe` et le provider lit ce profil.
+
 ## [2026.11.18] - 2026-12-01
 
 ### Fixed

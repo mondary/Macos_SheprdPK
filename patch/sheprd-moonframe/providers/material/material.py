@@ -14,7 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 
 HOME = Path(os.path.expanduser("~"))
-PACK = HOME / ".config" / "sheprd" / "material"
+PACK = HOME / ".config" / "sheprd-moonframe" / "material"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "sheprd-moonframe" / "images" / "material"
 
 
