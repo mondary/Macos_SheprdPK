@@ -19,6 +19,12 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.27] - 2026-12-01
+
+### Fixed
+
+- Les listes Files/Git et l'historique Details restent sur une ligne par élément, même avec beaucoup d'entrées ; badge PK plus court et contrasté.
+
 ## [2026.11.26] - 2026-12-01
 
 ### Fixed
