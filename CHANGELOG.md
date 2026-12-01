@@ -19,6 +19,13 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.25] - 2026-12-01
+
+### Changed
+
+- Le panneau Details natif utilise les icônes de fichiers et dossiers Material lorsqu'un pack est installé, avec icônes génériques en repli ; le profil PK ne remplace plus Details.
+- Ajout de Reveal dans les onglets Files et Git natifs.
+
 ## [2026.11.24] - 2026-12-01
 
 ### Changed
