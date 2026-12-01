@@ -19,6 +19,12 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.32] - 2026-12-01
+
+### Fixed
+
+- Le bouton Reveal de Details utilise maintenant une valeur de padding valide ; la forme tableau faisait remplacer tout le bouton par un triangle d'avertissement.
+
 ## [2026.11.31] - 2026-12-01
 
 ### Fixed
