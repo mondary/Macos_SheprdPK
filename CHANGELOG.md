@@ -19,6 +19,24 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.31] - 2026-12-01
+
+### Fixed
+
+- Icône Reveal prise en charge et largeur réservée au bouton dans Files et Git ; panneau Details limité à 300 px des deux côtés.
+
+## [2026.11.30] - 2026-12-01
+
+### Fixed
+
+- Le panneau Details conserve la même largeur fixe à gauche et à droite du contenu principal ; le bouton Reveal reste visible dans les en-têtes natifs.
+
+## [2026.11.29] - 2026-12-01
+
+### Fixed
+
+- Icône Reveal remplacée par un glyphe pris en charge et largeur réservée au bouton dans Files et Git natifs.
+
 ## [2026.11.28] - 2026-12-01
 
 ### Fixed
