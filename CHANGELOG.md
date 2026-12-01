@@ -19,6 +19,12 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.24] - 2026-12-01
+
+### Changed
+
+- Le bouton de mise à jour conserve la version officielle Sheprd ; la version PK apparaît dans un badge jaune séparé qui ouvre les PR upstream.
+
 ## [2026.11.23] - 2026-12-01
 
 ### Added
