@@ -19,6 +19,12 @@ Statut : 2026.11.06
 
 ## Releases
 
+## [2026.11.23] - 2026-12-01
+
+### Added
+
+- Affichage des lignes ajoutées et supprimées près de chaque fichier modifié dans l'onglet Files natif de Details.
+
 ## [2026.11.22] - 2026-12-01
 
 ### Changed
