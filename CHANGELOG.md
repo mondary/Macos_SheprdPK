@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.06
+Statut : 2026.11.45
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,114 @@ Statut : 2026.11.06
 ---
 
 ## Releases
+
+## [2026.11.45] - 2026-12-02
+
+### Fixed
+
+- Une session cliquée pendant un filtre reste visible avec son groupe même si son état change en se focalisant ; la session ouverte est conservée, les autres restent filtrées.
+
+## [2026.11.44] - 2026-12-02
+
+### Added
+
+- Regrouper automatiquement les sessions Spaces par dossier parent, sans création manuelle de groupe.
+- Épingler une session comme **lead** du groupe : elle apparaît en tête avec un badge lead, et son état compte dans le statut du groupe.
+- Afficher les tags Git en pastilles colorées dans Git → History.
+- Remplacer l'onglet Agents par un onglet **Sessions** : sessions enregistrées du dossier avec leur date, y compris les métadonnées locales d'OpenCode.
+
+### Changed
+
+- Les filtres d'état masquent désormais les groupes sans session correspondante ; un pied de liste « N groupes masqués — Tout afficher » permet de les révéler.
+- Prototypes de la colonne Spaces (A arborescence, B cartes projet, C hybride) dans `patch/mockups/spaces/` ; la variante C est retenue.
+
+### Fixed
+
+- Le filtre ne laisse plus de groupes vides visibles et les sessions sans dossier restent dans un groupe « Sans dossier ».
+
+## [2026.11.43] - 2026-12-02
+
+### Fixed
+
+- Rétablir le bouton GitHub dans Git → History, lié au remote `origin` du dépôt sélectionné et visible même quand son historique est vide.
+- Conserver toutes les lignes de l'en-tête Git (dépôt, Reveal et branche) au-dessus des sections Changes/History.
+
+## [2026.11.42] - 2026-12-02
+
+### Fixed
+
+- Afficher toutes les lignes Spaces : un `table.unpack` suivi d'un autre élément ne conservait que la première ligne (Local ou un groupe), malgré un compteur correct.
+- Ajouter une régression vérifiant les noms de 46 sessions locales, groupées ou non, ainsi qu'une session distante dans l'arbre réellement rendu.
+
+## [2026.11.41] - 2026-12-02
+
+### Changed
+
+- La barre Spaces repliée affiche un rail compact : pastille du projet et indicateur d'état de l'agent, plus un bouton pour rouvrir la barre.
+
+## [2026.11.40] - 2026-12-02
+
+### Changed
+
+- Afficher les groupes directement parmi les sessions Spaces ; la création d'un groupe ne bascule plus vers une vue séparée.
+- Réunir Nouvelle session, Nouveau groupe, menu, recherche, repli et filtres sur la même barre, avec des icônes seules pour les actions de création.
+- Rendre les filtres multi-sélectionnés sur les mêmes lignes Spaces et garder leurs indicateurs tournants et badges.
+
+## [2026.11.39] - 2026-12-02
+
+### Changed
+
+- Afficher les groupes dans la liste Spaces avec les sessions, en gardant les lignes Spaces et leurs indicateurs natifs.
+- Réunir Nouvelle session, Nouveau groupe, le menu, la recherche, le repli et les filtres dans la même barre ; les filtres Working/Blocked/Done/Idle/Unknown se cumulent et filtrent la liste en place.
+
+### Fixed
+
+- Remplacer les icônes Moonframe non disponibles de Nouveau groupe et du repli par des glyphes valides ; l'ancien pictogramme d'avertissement empêchait le clic sur Nouveau groupe.
+
+## [2026.11.38] - 2026-12-02
+
+### Changed
+
+- Les états Working, Blocked, Done, Idle et Unknown sont cumulables et filtrent la liste native Spaces, sans recréer ses lignes ni perdre leurs indicateurs.
+- Un second clic sur Filtre efface tous les états sélectionnés.
+
+## [2026.11.37] - 2026-12-02
+
+### Changed
+
+- Remplacer les libellés Nouvelle session / Nouveau groupe par des boutons icône uniquement : plus et dossier-plus.
+
+## [2026.11.36] - 2026-12-02
+
+### Fixed
+
+- Le message « No … spaces » d'un filtre d'état sans correspondance s'affichait comme un triangle d'avertissement : `ui.text` n'accepte pas `padding`. Le message est désormais posé dans une rangée paddée, couvert par un test de non-régression.
+
+## [2026.11.35] - 2026-12-02
+
+### Changed
+
+- Conserver la liste native Spaces comme affichage par défaut ; Spaces et Groups restent accessibles depuis la même barre d'outils.
+- Placer Nouvelle session, Nouveau groupe et les filtres par état dans la barre Spaces. « All » restaure la liste native complète.
+
+### Fixed
+
+- Ne plus masquer les workspaces au chargement du mod ; le filtre d'état ne s'applique qu'après le choix explicite d'un état.
+
+## [2026.11.34] - 2026-12-01
+
+### Added
+
+- Spaces et Groups réunis dans une seule liste, avec recherche, création de session/groupe et repli global.
+- Filtres par état d'agent (Working, Blocked, Done, Idle, Unknown), appliqués aux états des espaces et des agents associés.
+
+### Changed
+
+- Le bouton Details reste dans un emplacement fixe en haut à droite et son pictogramme montre si le panneau est masqué, à droite ou à gauche.
+
+### Fixed
+
+- Le filtre Spaces ne se limite plus aux espaces actifs ou récemment actifs : chaque état peut être sélectionné directement.
 
 ## [2026.11.33] - 2026-12-01
 

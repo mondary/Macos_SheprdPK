@@ -77,10 +77,6 @@ if [[ -n "$old_pid" ]] && ! owns_pid "$old_pid"; then
     printf 'Another Sheprd GUI owns the saved tabs. Quit that GUI before updating SheprdPK.\n' >&2
     exit 1
 fi
-if [[ -z "$old_pid" ]] && /usr/bin/pgrep -f -x -- '/Applications/Sheprd.app/Contents/MacOS/sheprd' >/dev/null; then
-    printf 'Quit the official Sheprd GUI before updating SheprdPK; it owns the saved tabs.\n' >&2
-    exit 1
-fi
 mkdir -p "$backups"
 backup=$(mktemp -d "$backups/update.XXXXXX")/SheprdPK.bundle-backup
 if [[ -n "$old_pid" ]]; then

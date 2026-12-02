@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<title>Spaces — prototypes</title>
+<style>
+  :root {
+    --bg: #14161a; --side: #1b1e24; --side2: #20242b; --line: #2b3038;
+    --ink: #e6e8ec; --dim: #8b93a1; --faint: #5c6472;
+    --accent: #78a9ff; --work: #e5a33d; --block: #e56969; --done: #57b98a; --idle: #6b7380;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.35 -apple-system, "SF Pro Text", Inter, sans-serif; background: #0e1013; color: var(--ink); }
+  .stage { display: grid; place-items: center; min-height: 100vh; padding: 28px; }
+  .window { width: 1180px; height: 720px; background: var(--bg); border: 1px solid #2c313a; border-radius: 12px; overflow: hidden; display: grid; grid-template-rows: 38px 1fr; box-shadow: 0 24px 80px #0009; }
+  .chrome { display: flex; align-items: center; gap: 10px; padding: 0 12px; background: #171a1f; border-bottom: 1px solid var(--line); }
+  .lights { display: flex; gap: 7px; }
+  .lights i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  .title { color: var(--dim); font-size: 12px; }
+  .variants { margin-left: auto; display: flex; gap: 4px; background: #11141a; padding: 3px; border-radius: 7px; border: 1px solid var(--line); }
+  .variants button { all: unset; cursor: pointer; padding: 4px 10px; border-radius: 5px; color: var(--dim); font-size: 12px; }
+  .variants button.on { background: #262b34; color: var(--ink); }
+  .body { display: grid; grid-template-columns: 330px 1fr; min-height: 0; }
+  .side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .toolbar { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  .toolbar .name { font-weight: 650; letter-spacing: .02em; }
+  .toolbar .sp { flex: 1; }
+  .tb { all: unset; cursor: pointer; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--dim); }
+  .tb:hover { background: #262b34; color: var(--ink); }
+  .tb.on { background: #2f3a4d; color: var(--accent); }
+  .search { padding: 0 10px 8px; }
+  .search input { width: 100%; background: #15181e; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); padding: 6px 8px; outline: none; font: inherit; }
+  .search input:focus { border-color: var(--accent); }
+  .chips { display: flex; gap: 5px; padding: 0 10px 8px; flex-wrap: wrap; }
+  .chip { cursor: pointer; border: 1px solid var(--line); color: var(--dim); border-radius: 999px; padding: 3px 9px; font-size: 11.5px; background: #171a20; display: flex; gap: 5px; align-items: center; }
+  .chip.on { border-color: #3d5373; background: #223048; color: var(--ink); }
+  .chip .n { color: var(--faint); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+  .dot.working { background: var(--work); }
+  .dot.blocked { background: var(--block); }
+  .dot.done { background: var(--done); }
+  .dot.idle { background: var(--idle); }
+  .dot.unknown { background: #4a505c; }
+  .list { overflow: auto; padding: 4px 6px 8px; min-height: 0; flex: 1 1 auto; }
+  .group { margin: 2px 0 6px; }
+  .ghead { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; user-select: none; }
+  .ghead:hover { background: #23272f; }
+  .ghead .fold { width: 14px; text-align: center; color: var(--faint); font-size: 10px; }
+  .ghead .gname { font-weight: 620; }
+  .ghead .count { color: var(--faint); font-size: 11.5px; }
+  .ghead .sp { flex: 1; }
+  .ghead .agg { display: flex; gap: 3px; }
+  .lead { display: flex; align-items: center; gap: 6px; margin: 1px 6px 4px 30px; padding: 4px 7px; border-radius: 6px; background: #1d2839; border: 1px solid #2b3d59; cursor: pointer; }
+  .lead:hover { background: #223048; }
+  .lead .tag { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--accent); border: 1px solid #35496b; border-radius: 4px; padding: 0 4px; }
+  .session { display: flex; align-items: center; gap: 7px; padding: 5px 8px 5px 30px; border-radius: 6px; cursor: pointer; }
+  .session:hover { background: #23272f; }
+  .session.sel { background: #202b3d; }
+  .session .name { truncate: ellipsis; white-space: nowrap; overflow: hidden; }
+  .session .sp { flex: 1; }
+  .session .meta { color: var(--faint); font-size: 11px; white-space: nowrap; }
+  .session .plus { color: var(--done); font-size: 11px; }
+  .session .minus { color: var(--block); font-size: 11px; }
+  .empty { color: var(--faint); padding: 4px 8px 4px 30px; font-size: 12px; }
+  .hiddenbar { border-top: 1px solid var(--line); padding: 8px 10px; display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 12px; background: #171a20; }
+  .hiddenbar button { all: unset; cursor: pointer; color: var(--accent); }
+  .foot { border-top: 1px solid var(--line); padding: 7px 10px; display: flex; gap: 8px; align-items: center; color: var(--faint); font-size: 11.5px; }
+  .main { display: grid; grid-template-rows: 40px 1fr; min-height: 0; }
+  .tabs { display: flex; align-items: end; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--line); background: #171a1f; }
+  .tab { padding: 6px 12px; color: var(--dim); border-radius: 7px 7px 0 0; font-size: 12px; }
+  .tab.on { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-bottom-color: var(--bg); margin-bottom: -1px; }
+  .detail { padding: 22px 26px; color: var(--dim); }
+  .detail h2 { color: var(--ink); font-size: 18px; margin: 0 0 6px; }
+  .detail .sub { color: var(--dim); margin-bottom: 18px; }
+  .detail dl { display: grid; grid-template-columns: 120px 1fr; gap: 8px 14px; margin: 0; }
+  .detail dt { color: var(--faint); }
+  .detail dd { margin: 0; color: var(--ink); }
+  .hint { margin-top: 22px; padding: 12px 14px; border: 1px dashed #2e3542; border-radius: 8px; color: var(--faint); font-size: 12px; max-width: 560px; }
+  /* Variant B: director cards */
+  body[data-variant="B"] .group { background: #1a1e25; border: 1px solid var(--line); border-radius: 9px; padding: 5px 4px 6px; }
+  body[data-variant="B"] .ghead { border-radius: 7px 7px 0 0; }
+  body[data-variant="B"] .lead { background: #1c2a40; border-color: #33507a; margin-left: 8px; margin-right: 8px; }
+  body[data-variant="B"] .session { padding-left: 24px; margin: 0 4px; }
+  body[data-variant="B"] .side { background: #171a20; }
+  /* Variant C: dense */
+  body[data-variant="C"] .session { padding-top: 3px; padding-bottom: 3px; padding-left: 26px; }
+  body[data-variant="C"] .lead { margin-left: 24px; padding: 2px 6px; background: transparent; border: 0; }
+  body[data-variant="C"] .lead:hover { background: #23272f; }
+  body[data-variant="C"] .ghead { padding-top: 3px; padding-bottom: 3px; }
+</style>
+<body data-variant="C">
+<div class="stage">
+  <div class="window">
+    <div class="chrome">
+      <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+      <div class="title">macbook-air9.home: Macos_SheprdPK</div>
+      <div class="variants">
+        <button data-v="A">A · Arborescence</button>
+        <button data-v="B">B · Cartes projet</button>
+        <button data-v="C">C · Hybride dense</button>
+      </div>
+    </div>
+    <div class="body">
+      <aside class="side">
+        <div class="toolbar">
+          <span class="name">Spaces</span>
+          <span class="sp"></span>
+          <button class="tb" title="Nouvelle session">+</button>
+          <button class="tb" title="Nouveau groupe">▣</button>
+          <button class="tb" title="Menu">⌘</button>
+          <button class="tb" id="collapseAll" title="Replier tout">⌃</button>
+          <button class="tb" id="filterBtn" title="Filtres par état">⚲</button>
+          <button class="tb" title="Replier la barre">◧</button>
+        </div>
+        <div class="search"><input id="q" placeholder="Rechercher sessions et groupes"></div>
+        <div class="chips" id="chips"></div>
+        <div class="list" id="list"></div>
+        <div class="hiddenbar" id="hiddenbar"></div>
+        <div class="foot"><span>Local</span><span style="flex:1"></span><span>2 sessions en cours</span></div>
+      </aside>
+      <main class="main">
+        <div class="tabs"><div class="tab on">SheprdPK</div><div class="tab">webstore-audit</div><div class="tab">+</div></div>
+        <div class="detail" id="detail"></div>
+      </main>
+    </div>
+  </div>
+</div>
+<script>
+const GROUPS = [
+  { id: "chrome", name: "Chrome", lead: "s-webstore", sessions: [
+    { id: "s-webstore", name: "webstore-audit", agent: "claude", status: "working", branch: "main", add: 2, del: 1, folder: "PROJECTS/Chrome/webstore-audit" },
+    { id: "s-ext-a", name: "Ext A — reader", agent: "codex", status: "working", branch: "feat/reader", add: 34, del: 6, folder: "PROJECTS/Chrome/ext-a" },
+    { id: "s-ext-b", name: "Ext B — capture", agent: "claude", status: "blocked", branch: "fix/capture", add: 3, del: 0, folder: "PROJECTS/Chrome/ext-b" },
+    { id: "s-ext-c", name: "Ext C — export", agent: "opencode", status: "done", branch: "main", add: 12, del: 4, folder: "PROJECTS/Chrome/ext-c" },
+    { id: "s-ext-d", name: "Ext D — popup", agent: "claude", status: "idle", branch: "main", add: 0, del: 0, folder: "PROJECTS/Chrome/ext-d" },
+    { id: "s-ext-e", name: "Ext E — sync", agent: "codex", status: "working", branch: "feat/sync", add: 7, del: 2, folder: "PROJECTS/Chrome/ext-e" },
+  ]},
+  { id: "macos", name: "Macos", lead: "s-sheprd", sessions: [
+    { id: "s-sheprd", name: "SheprdPK", agent: "claude", status: "working", branch: "pk/app", add: 121, del: 44, folder: "PROJECTS/Macos/Macos_SheprdPK" },
+    { id: "s-monitor", name: "PKmonitor", agent: "codex", status: "idle", branch: "main", add: 0, del: 0, folder: "PROJECTS/Macos/Macos_PKmonitor" },
+    { id: "s-win", name: "PKwindowsManagement", agent: "claude", status: "done", branch: "main", add: 9, del: 3, folder: "PROJECTS/Macos/Macos_PKwindowsManagement" },
+  ]},
+  { id: "web", name: "Web", sessions: [
+    { id: "s-tarot", name: "Web_Tarot", agent: "claude", status: "idle", branch: "main", add: 0, del: 0, folder: "PROJECTS/Web/Web_Tarot" },
+    { id: "s-cv", name: "Web_PKcv", agent: "opencode", status: "blocked", branch: "feat/cv", add: 5, del: 5, folder: "PROJECTS/Web/Web_PKcv" },
+  ]},
+  { id: "wp", name: "Wordpress", sessions: [
+    { id: "s-soc", name: "WP_pkSocialSharing", agent: "codex", status: "working", branch: "main", add: 18, del: 2, folder: "PROJECTS/Wordpress/WP_pkSocialSharing" },
+  ]},
+  { id: "ungrouped", name: "Ungrouped", sessions: [
+    { id: "s-scratch", name: "scratch", agent: "claude", status: "unknown", branch: "", add: 0, del: 0, folder: "tmp/scratch" },
+  ]},
+];
+const STATUS = [["all","Tout"],["working","Working"],["blocked","Blocked"],["done","Done"],["idle","Idle"],["unknown","Unknown"]];
+const LABEL = { working: "working", blocked: "blocked", done: "done", idle: "idle", unknown: "unknown" };
+const initial = (location.hash || "").replace("#", "").toUpperCase();
+const params = new URLSearchParams(location.search);
+const initialStatuses = (params.get("status") || "").split(",").filter(Boolean);
+let state = { variant: ["A","B","C"].includes(initial) ? initial : "C", statuses: new Set(initialStatuses), q: params.get("q") || "", collapsed: new Set(), hiddenShown: false, selected: "s-sheprd" };
+const esc = (s) => s.replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
+const sessions = () => GROUPS.flatMap(g => g.sessions.map(s => ({ ...s, group: g })));
+const byId = id => sessions().find(s => s.id === id);
+function matches(s) {
+  if (state.statuses.size && !state.statuses.has(s.status)) return false;
+  if (!state.q) return true;
+  const hay = `${s.name} ${s.branch} ${s.folder} ${s.group.name}`.toLowerCase();
+  return hay.includes(state.q.toLowerCase());
+}
+function groupQueryMatch(g) { return state.q && g.name.toLowerCase().includes(state.q.toLowerCase()); }
+function counts(g) {
+  const total = g.sessions.length, shown = g.sessions.filter(matches).length;
+  const agg = ["blocked","working","done","idle","unknown"].find(st => g.sessions.some(s => s.status === st)) || "unknown";
+  return { total, shown, agg };
+}
+function visibleGroups() {
+  return GROUPS.map(g => ({ g, ...counts(g), visible: g.sessions.some(matches) || groupQueryMatch(g) }));
+}
+function dot(st) { return `<span class="dot ${st}" title="${LABEL[st]}"></span>`; }
+function sessionRow(s, lead) {
+  const sel = s.id === state.selected ? " sel" : "";
+  const cls = lead ? "lead" : "session";
+  const leadTag = lead ? `<span class="tag">lead</span>` : "";
+  const changes = (s.add || s.del) ? `<span class="plus">+${s.add}</span><span class="minus">−${s.del}</span>` : "";
+  return `<div class="${cls}${sel}" data-session="${s.id}">
+    ${dot(s.status)}${leadTag}<span class="name">${esc(s.name)}</span><span class="sp"></span>
+    <span class="meta">${esc(s.agent)}</span>${changes}
+  </div>`;
+}
+function render() {
+  document.body.dataset.variant = state.variant;
+  document.querySelectorAll(".variants button").forEach(b => b.classList.toggle("on", b.dataset.v === state.variant));
+  document.getElementById("filterBtn").classList.toggle("on", state.statuses.size > 0);
+  const countsAll = sessions().length;
+  document.getElementById("chips").innerHTML = STATUS.map(([id, label]) => {
+    const n = id === "all" ? countsAll : sessions().filter(s => s.status === id).length;
+    const on = id === "all" ? state.statuses.size === 0 : state.statuses.has(id);
+    return `<span class="chip${on ? " on" : ""}" data-status="${id}">${label}<span class="n">${n}</span></span>`;
+  }).join("");
+  const groups = visibleGroups();
+  const shown = state.hiddenShown ? groups : groups.filter(x => x.visible);
+  const hidden = groups.filter(x => !x.visible).length;
+  document.getElementById("list").innerHTML = shown.map(({ g, total, shown, agg }) => {
+    const folded = state.collapsed.has(g.id);
+    const lead = g.lead ? byId(g.lead) : null;
+    const leadRow = lead && !folded ? sessionRow(lead, true) : "";
+    const rows = g.sessions.filter(s => s.id !== g.lead && (matches(s) || groupQueryMatch(g)));
+    const sess = folded ? "" : rows.map(s => sessionRow(s, false)).join("");
+    const empty = !folded && rows.length === 0 && !leadRow ? `<div class="empty">Aucune session correspondante</div>` : "";
+    const queryHint = groupQueryMatch(g) && rows.length === 0 ? `<div class="empty">Groupe correspondant — aucune session</div>` : "";
+    return `<div class="group" data-group="${g.id}">
+      <div class="ghead" data-fold="${g.id}">
+        <span class="fold">${folded ? "▸" : "▾"}</span>
+        <span class="gname">${esc(g.name)}</span>
+        <span class="count">${state.statuses.size || state.q ? `${shown}/${total}` : total}</span>
+        <span class="sp"></span><span class="agg">${dot(agg)}</span>
+      </div>${leadRow}${sess}${empty}${queryHint}
+    </div>`;
+  }).join("");
+  const hb = document.getElementById("hiddenbar");
+  hb.style.display = hidden ? "flex" : "none";
+  hb.innerHTML = hidden ? `<span>${hidden} groupe${hidden > 1 ? "s" : ""} masqué${hidden > 1 ? "s" : ""} par le filtre</span><span style="flex:1"></span><button id="showAll">${state.hiddenShown ? "Masquer les vides" : "Tout afficher"}</button>` : "";
+  if (hidden) document.getElementById("showAll").onclick = () => { state.hiddenShown = !state.hiddenShown; render(); };
+  renderDetail();
+}
+function renderDetail() {
+  const s = byId(state.selected);
+  const el = document.getElementById("detail");
+  if (!s) { el.innerHTML = "<h2>Aucune session</h2>"; return; }
+  const lead = s.group.lead === s.id;
+  el.innerHTML = `<h2>${esc(s.name)}${lead ? ' <span style="font-size:11px;color:var(--accent);vertical-align:middle">· lead</span>' : ""}</h2>
+    <div class="sub">${esc(s.group.name)} · ${esc(s.agent)} · ${LABEL[s.status]}</div>
+    <dl>
+      <dt>Dossier</dt><dd>${esc(s.folder)}</dd>
+      <dt>Branche</dt><dd>${esc(s.branch || "—")}</dd>
+      <dt>Modifications</dt><dd>+${s.add} −${s.del}</dd>
+      <dt>Rôle</dt><dd>${lead ? "Chef de projet (lead épinglé)" : "Session membre"}</dd>
+    </dl>
+    <div class="hint">Prototype : le lead est une session réelle épinglée. Le statut du groupe suit le pire état de ses enfants ; le filtre masque les groupes sans correspondance et propose « Tout afficher ».</div>`;
+}
+document.addEventListener("click", (e) => {
+  const v = e.target.closest(".variants button");
+  if (v) { state.variant = v.dataset.v; render(); return; }
+  const chip = e.target.closest("[data-status]");
+  if (chip) {
+    const id = chip.dataset.status;
+    if (id === "all") state.statuses.clear();
+    else if (state.statuses.has(id)) state.statuses.delete(id);
+    else state.statuses.add(id);
+    render(); return;
+  }
+  const fold = e.target.closest("[data-fold]");
+  if (fold) {
+    const id = fold.dataset.fold;
+    state.collapsed.has(id) ? state.collapsed.delete(id) : state.collapsed.add(id);
+    render(); return;
+  }
+  const row = e.target.closest("[data-session]");
+  if (row) { state.selected = row.dataset.session; render(); return; }
+  if (e.target.id === "collapseAll") {
+    const all = visibleGroups().filter(x => x.visible).every(x => state.collapsed.has(x.g.id));
+    if (all) state.collapsed.clear(); else visibleGroups().filter(x => x.visible).forEach(x => state.collapsed.add(x.g.id));
+    render();
+  }
+});
+document.getElementById("q").addEventListener("input", e => { state.q = e.target.value; render(); });
+render();
+</script>
+</body>
+</html>

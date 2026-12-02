@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.11.33** · [English](README_en.md) · [Changelog](CHANGELOG.md)
+Version **2026.11.45** · [English](README_en.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK : le client [Sheprd](https://github.com/sheprd-labs/sheprd) et les profils locaux qui l'accompagnent. Le dépôt réunit les deux : le code du fork en submodule, les fichiers de configuration et les scripts à côté.
 
@@ -31,9 +31,11 @@ Le TOML local contient des identifiants et reste hors Git. Les ressources instal
 
 ## L'application
 
-Dans le panneau droit, **Git → Repositories** permet de choisir un dépôt local dans un dossier parent et de voir sa branche, ses modifications et ses derniers commits. Quand le terminal a le focus, Tab et Maj+Tab sont transmis à OpenCode ou au programme actif.
+La barre **Spaces** regroupe automatiquement les sessions par dossier parent, sans créer de groupe à la main. Chaque groupe peut avoir un **lead** : clique l'étoile d'une session pour l'épingler en tête du groupe avec un badge lead. Les filtres Working, Blocked, Done, Idle et Unknown se cumulent et masquent les groupes sans session correspondante ; « Tout afficher » les révèle. La recherche filtre sessions et groupes, et la barre repliée garde les pastilles de projet avec leur état. Dans le panneau droit, **Git → Repositories** permet de choisir un dépôt local dans un dossier parent et de voir sa branche, ses modifications et ses derniers commits ; **Sessions** liste les sessions enregistrées du dossier avec leur date, et les tags Git apparaissent en pastilles colorées dans History. Quand le terminal a le focus, Tab et Maj+Tab sont transmis à OpenCode ou au programme actif.
 
-En bas de la fenêtre, la barre affiche les quotas disponibles des fournisseurs et les ressources détectées de la machine. La tasse fumante indique que la veille est suspendue. Clique sur le numéro de version pour afficher À propos ou rechercher des mises à jour. La build locale peut consulter les versions officielles sans les installer. Le bouton **Details** déplace le panneau à chaque clic : à droite des onglets, masqué, puis à gauche entre les workspaces et les onglets. Le choix est conservé au prochain lancement.
+En bas de la fenêtre, la barre affiche les quotas disponibles des fournisseurs et les ressources détectées de la machine. La tasse fumante indique que la veille est suspendue. Clique sur le numéro de version pour afficher À propos ou rechercher des mises à jour. La build locale peut consulter les versions officielles sans les installer. Le bouton **Details** reste en haut à droite ; son icône indique le panneau masqué, à droite des onglets ou à gauche entre les workspaces et les onglets. Le clic fait défiler ces trois états, conservés au prochain lancement.
+
+Dans **Git → History**, le bouton **GitHub** ouvre le dépôt sélectionné à partir de son remote `origin` GitHub, configuré en HTTPS ou SSH.
 
 ## Mettre à jour SheprdPK sur ce Mac
 
