@@ -113,6 +113,7 @@ for ((i = 0; i < 80; i++)); do
         else
             printf 'Official Sheprd is open; leaving its shared remote-control daemon untouched.\n'
         fi
+        "$patch_dir/clean-builds.sh" incremental || true
         exit 0
     fi
     sleep 0.25

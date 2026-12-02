@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.45
+Statut : 2026.11.49
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,36 @@ Statut : 2026.11.45
 ---
 
 ## Releases
+
+## [2026.11.49] - 2026-12-02
+
+### Added
+
+- Griser les sessions Spaces endormies : aucun commit ni activité depuis sept jours, hors session focalisée ou agent actif.
+- Colorer les en-têtes de groupe Spaces avec une teinte stable par dossier.
+- Colorer la pastille de poids du projet selon des seuils réglables (gris/vert/jaune/orange/rouge, 100/500/1000/2000 Mo par défaut).
+
+## [2026.11.48] - 2026-12-02
+
+### Added
+
+- Afficher le poids du projet en pastille à côté du nom dans le panneau Details, mesuré en arrière-plan et mis en cache deux minutes.
+
+## [2026.11.47] - 2026-12-02
+
+### Added
+
+- Filtre « Work today » cumulable dans Spaces : ne garde que les sessions ayant travaillé depuis minuit (activité vue ou agent actif), avec compteur.
+
+### Tooling
+
+- Nettoyage automatique des artefacts de build après chaque installation via `patch/clean-builds.sh` (modes `incremental`, `debug`, `all`) ; le release est conservé par défaut et `vendor/target` n'est jamais supprimé.
+
+## [2026.11.46] - 2026-12-02
+
+### Changed
+
+- Compacter la colonne Spaces : en-têtes de groupe de 20 px, lignes de session resserrées avec la branche visible seulement sur la session focalisée, barre d'outils et filtres réduits.
 
 ## [2026.11.45] - 2026-12-02
 

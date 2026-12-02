@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.11.45** · [Français](README.md) · [Changelog](CHANGELOG.md)
+Version **2026.11.49** · [Français](README.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK: the [Sheprd](https://github.com/sheprd-labs/sheprd) client and the local profiles that go with it. This repository holds both: the fork's source as a submodule, the configuration files and scripts beside it.
 
@@ -50,6 +50,6 @@ nearby=$(bash scripts/release/build-nearby.sh "$target")
 ../patch/update-app.sh target/release/sheprd "$nearby"
 ```
 
-The script updates `~/Applications/SheprdPK.app`, backs up the old version, and relaunches the app and its remote helper without closing terminals.
+The script updates `~/Applications/SheprdPK.app`, backs up the old version, and relaunches the app and its remote helper without closing terminals. It then runs `patch/clean-builds.sh` to reclaim build artifacts (about 6 GB of incremental data); `debug` removes all dev artifacts while keeping the release build, `all` removes the release too. Never run `cargo clean` from `vendor/`: `vendor/target` also holds the `pk-app` and `pr-*` checkouts.
 
 Support this project on [Ko-fi](https://ko-fi.com/pouark).
