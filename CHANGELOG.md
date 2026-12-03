@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.57
+Statut : 2026.11.58
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.11.57
 ---
 
 ## Releases
+
+## [2026.11.58] - 2026-12-03
+
+### Fixed
+
+- Le profil PK ouvre automatiquement le volet Details ; « Restore previous » rétablit les réglages modifiés et la position précédente du volet.
 
 ## [2026.11.57] - 2026-12-03
 
