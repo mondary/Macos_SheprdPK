@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.49
+Statut : 2026.11.51
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,20 @@ Statut : 2026.11.49
 ---
 
 ## Releases
+
+## [2026.11.51] - 2026-12-02
+
+### Fixed
+
+- Marquer l'onglet actif (Files / Git / Sessions) du panneau Details.
+- Icône de dossier générique pour les dossiers sans icône thème (fini les ronds concentriques).
+- Comptes de lignes en vert/rouge dans Files et Git ; dans Spaces, afficher « +414 −151 » une seule fois (les valeurs arrivent déjà signées) et colorer les ajouts/suppressions.
+
+## [2026.11.50] - 2026-12-02
+
+### Fixed
+
+- Appliquer la couleur par dossier aux en-têtes de groupe Spaces : icône et nom colorés, fond légèrement teinté — la teinte existait mais n'était pas reliée à l'en-tête.
 
 ## [2026.11.49] - 2026-12-02
 
