@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.51
+Statut : 2026.11.53
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,23 @@ Statut : 2026.11.51
 ---
 
 ## Releases
+
+## [2026.11.53] - 2026-12-03
+
+### Fixed
+
+- Restaurer la dernière combinaison au clic sur Filtre, avec Working + Blocked proposés au premier usage ; le clic suivant suspend la sélection sans l'oublier.
+- Tester les vrais boutons : Work today fonctionne, les filtres Orca tiennent sur une seule ligne avec leurs noms et compteurs en info-bulle, et un lead ne contourne pas le filtre du jour.
+- Séparer les groupes par hôte en vue multi-device, conserver les chemins distants et reconnaître la racine `/` ; plis et leads de deux hôtes utilisant le même chemin restent indépendants.
+- Inclure les workspaces Working/Blocked dans Work today même sans fiche agent séparée. L'historique du jour reste limité à l'activité observée par l'app.
+
+## [2026.11.52] - 2026-12-02
+
+### Fixed
+
+- Se souvenir de la dernière sélection de filtres : un clic sur le bouton défiltre, le clic suivant restaure la sélection précédente.
+- Brancher le filtre « Work today » (le clic ne faisait rien) et afficher tous les filtres sur une seule ligne de puces icônes avec info-bulles.
+- Regrouper les sessions par device en vue « All devices » (en-tête par device) ; une session distante se groupe par le dossier parent de son propre chemin, plus « Sans dossier ».
 
 ## [2026.11.51] - 2026-12-02
 

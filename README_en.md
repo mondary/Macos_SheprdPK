@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.11.51** · [Français](README.md) · [Changelog](CHANGELOG.md)
+Version **2026.11.53** · [Français](README.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK: the [Sheprd](https://github.com/sheprd-labs/sheprd) client and the local profiles that go with it. This repository holds both: the fork's source as a submodule, the configuration files and scripts beside it.
 
@@ -30,6 +30,8 @@ cd Macos_SheprdPK
 The local TOML contains credentials and stays out of Git. The installed Material Icon Theme assets (`material/icons/`, `material/png/`, `material/material-icons.json`) also stay out of Git. Copy them from an existing installation to use the same icons on another machine.
 
 ## The application
+
+Spaces filters fit on one row of Orca icons: hover an icon to read its state and count. The Filter button suspends the selection and restores it on the next click (initially Working + Blocked). Work today selects activity observed by the app since midnight and agents currently Working/Blocked. In the multi-device view, each host keeps its own section and remote folders, including `/`.
 
 The **Spaces** bar groups sessions automatically by parent folder, with no group to create by hand. Any group can have a **lead**: click a session's star to pin it at the top with a lead badge. Working, Blocked, Done, Idle, and Unknown filters combine and hide groups with no matching session; Show all reveals them. Search filters sessions and groups, and the collapsed bar keeps each project tile with its agent state. In the right sidebar, **Git → Repositories** lets you select a local repository inside a parent folder and see its branch, changes, and recent commits; **Sessions** lists the folder's recorded sessions with their date, and Git tags appear as coloured pills in History. When the terminal has focus, Tab and Shift+Tab go to OpenCode or whichever program is running.
 

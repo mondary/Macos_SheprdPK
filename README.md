@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.11.51** · [English](README_en.md) · [Changelog](CHANGELOG.md)
+Version **2026.11.53** · [English](README_en.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK : le client [Sheprd](https://github.com/sheprd-labs/sheprd) et les profils locaux qui l'accompagnent. Le dépôt réunit les deux : le code du fork en submodule, les fichiers de configuration et les scripts à côté.
 
@@ -30,6 +30,8 @@ cd Macos_SheprdPK
 Le TOML local contient des identifiants et reste hors Git. Les ressources installées du Material Icon Theme (`material/icons/`, `material/png/`, `material/material-icons.json`) restent également hors Git : les recopier depuis l'installation existante pour retrouver les icônes sur une autre machine.
 
 ## L'application
+
+Les filtres Spaces tiennent sur une seule ligne d'icônes Orca : survole une icône pour lire son état et son compteur. Le bouton Filtre suspend la sélection puis la restaure au clic suivant (Working + Blocked au premier usage). « Work today » sélectionne l'activité vue depuis minuit par l'app, ainsi que les agents actuellement Working/Blocked. En vue multi-device, chaque hôte garde sa section et ses dossiers distants, y compris `/`.
 
 La barre **Spaces** regroupe automatiquement les sessions par dossier parent, sans créer de groupe à la main. Chaque groupe peut avoir un **lead** : clique l'étoile d'une session pour l'épingler en tête du groupe avec un badge lead. Les filtres Working, Blocked, Done, Idle et Unknown se cumulent et masquent les groupes sans session correspondante ; « Tout afficher » les révèle. La recherche filtre sessions et groupes, et la barre repliée garde les pastilles de projet avec leur état. Dans le panneau droit, **Git → Repositories** permet de choisir un dépôt local dans un dossier parent et de voir sa branche, ses modifications et ses derniers commits ; **Sessions** liste les sessions enregistrées du dossier avec leur date, et les tags Git apparaissent en pastilles colorées dans History. Quand le terminal a le focus, Tab et Maj+Tab sont transmis à OpenCode ou au programme actif.
 
