@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.55
+Statut : 2026.11.56
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.11.55
 ---
 
 ## Releases
+
+## [2026.11.56] - 2026-12-03
+
+### Added
+
+- Thème **PK** intégré aux réglages : palette MonoCode sombre (#171717, encre #ebebeb, accent bleu #4da3f5), sélectionnable dans Réglages > Thème. Le reste du look PK : layout compact-rounded, icônes de statut Orca, textes à 11 pt.
 
 ## [2026.11.55] - 2026-12-03
 
