@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.53
+Statut : 2026.11.54
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,14 @@ Statut : 2026.11.53
 ---
 
 ## Releases
+
+## [2026.11.54] - 2026-12-03
+
+### Changed
+
+- Retirer le badge texte « lead » : le nom de session n'est plus tronqué ; la ligne épinglée et son étoile accentuée suffisent.
+- Donner aux devices de vraies en-têtes : bandeau avec icône (laptop/serveur), nom et compteur, séparés par un espace.
+- Utiliser un calendrier pour « Work today », l'étoile restant réservée au lead.
 
 ## [2026.11.53] - 2026-12-03
 
