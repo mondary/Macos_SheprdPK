@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.54
+Statut : 2026.11.55
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.11.54
 ---
 
 ## Releases
+
+## [2026.11.55] - 2026-12-03
+
+### Fixed
+
+- Remettre le badge « lead » au bout de la ligne, avant l'étoile : il ne tronque plus le nom de session. L'étoile du lead est pleine et accentuée.
 
 ## [2026.11.54] - 2026-12-03
 
