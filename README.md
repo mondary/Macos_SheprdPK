@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.11.56** · [English](README_en.md) · [Changelog](CHANGELOG.md)
+Version **2026.11.57** · [English](README_en.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK : le client [Sheprd](https://github.com/sheprd-labs/sheprd) et les profils locaux qui l'accompagnent. Le dépôt réunit les deux : le code du fork en submodule, les fichiers de configuration et les scripts à côté.
 
@@ -30,6 +30,8 @@ cd Macos_SheprdPK
 Le TOML local contient des identifiants et reste hors Git. Les ressources installées du Material Icon Theme (`material/icons/`, `material/png/`, `material/material-icons.json`) restent également hors Git : les recopier depuis l'installation existante pour retrouver les icônes sur une autre machine.
 
 ## L'application
+
+Dans **Réglages → Labs → Creator profiles**, « Apply PK » applique le thème, la disposition compacte et les indicateurs Orca du profil PK ; relancer l'app active sa fenêtre Moonframe Spaces/Details. Cette action conserve les autres préférences, appareils et identifiants. Le retour automatique au profil précédent n'est pas encore disponible.
 
 Les filtres Spaces tiennent sur une seule ligne d'icônes Orca : survole une icône pour lire son état et son compteur. Le bouton Filtre suspend la sélection puis la restaure au clic suivant (Working + Blocked au premier usage). « Work today » sélectionne l'activité vue depuis minuit par l'app, ainsi que les agents actuellement Working/Blocked. En vue multi-device, chaque hôte garde sa section et ses dossiers distants, y compris `/`.
 

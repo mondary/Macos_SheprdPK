@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.56
+Statut : 2026.11.57
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.11.56
 ---
 
 ## Releases
+
+## [2026.11.57] - 2026-12-03
+
+### Added
+
+- Ajouter dans Labs un profil créateur PK expérimental : un bouton applique les couleurs, la disposition et les indicateurs PK, puis active la fenêtre Moonframe au prochain lancement.
 
 ## [2026.11.56] - 2026-12-03
 
