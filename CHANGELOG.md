@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.58
+Statut : 2026.11.59
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.11.58
 ---
 
 ## Releases
+
+## [2026.11.59] - 2026-12-03
+
+### Fixed
+
+- « Restore previous » retrouve bien les réglages d’avant le profil : une seconde application ne remplace plus l’instantané, et l’instantané n’est retiré qu’après une restauration réussie.
 
 ## [2026.11.58] - 2026-12-03
 
