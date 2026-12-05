@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.59
+Statut : 2026.11.64
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,38 @@ Statut : 2026.11.59
 ---
 
 ## Releases
+
+## [2026.11.64] - 2026-12-05
+
+### Fixed
+
+- Le graphe de History retrouve les lignes de branches et les couleurs stables de Moonframe : la surcharge locale simplifiée de `commit-graph`, qui donnait une couleur différente à chaque commit, est retirée.
+
+## [2026.11.63] - 2026-12-04
+
+### Fixed
+
+- Le panneau Details s'ouvre sur le dossier de la session qui l'a déclenché lorsqu'elle n'a pas de dossier local enregistré, au lieu d'afficher « aucun checkout ».
+
+## [2026.11.62] - 2026-12-04
+
+### Changed
+
+- Synchronisation du fork avec upstream main (450 commits) : sessions endormies grisées dans Spaces (#1869), thème PK intégré en amont (#1870), et correctifs fenêtre, iOS et distant de l'amont.
+- Le panneau Details reprend l'avertissement de checkout partagé de l'amont et embarque le composant commit-graph qu'il dessine.
+- La pastille de version PK s'efface quand le pied de page des quotas affiche ses chiffres ou quand la fenêtre est étroite, pour laisser la place aux contrôles.
+
+## [2026.11.61] - 2026-12-03
+
+### Fixed
+
+- Donner plus de place aux noms de sessions Spaces : suppression de l'espaceur superflu, badge lead placé dans l'en-tête du groupe et nom complet disponible au survol.
+
+## [2026.11.60] - 2026-12-03
+
+### Fixed
+
+- Garder le bouton Details au bord droit de la fenêtre lorsque le volet est à droite, à gauche ou masqué.
 
 ## [2026.11.59] - 2026-12-03
 
