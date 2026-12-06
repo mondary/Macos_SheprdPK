@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.64
+Statut : 2026.11.65
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.11.64
 ---
 
 ## Releases
+
+## [2026.11.65] - 2026-12-06
+
+### Fixed
+
+- Le volet History du panneau Details garde la hauteur choisie quand on change d'onglet ou de session : le split Git reste monté au lieu d'être recréé à sa taille initiale.
 
 ## [2026.11.64] - 2026-12-05
 
