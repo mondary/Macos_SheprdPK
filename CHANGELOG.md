@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.65
+Statut : 2026.11.66
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,16 @@ Statut : 2026.11.65
 ---
 
 ## Releases
+
+## [2026.11.66] - 2026-12-07
+
+### Changed
+
+- Les filtres Spaces séparent les états du travail récent : « Today · any status » montre les sessions travaillées aujourd'hui quel que soit leur état, choisir un état retire Today, ouvrir le panneau n'applique plus la dernière sélection, et le point d'un groupe suit les sessions affichées.
+
+### Fixed
+
+- Un filtre ne garde plus la session focalisée lorsqu'elle ne correspond pas.
 
 ## [2026.11.65] - 2026-12-06
 
