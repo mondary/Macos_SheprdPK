@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.66
+Statut : 2026.11.67
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.11.66
 ---
 
 ## Releases
+
+## [2026.11.67] - 2026-12-07
+
+### Added
+
+- Spaces retient les sessions mises au premier plan pendant la journée dans `workspace-usage.json`, y compris après un redémarrage de l'app. Le filtre « Today · any status » inclut donc les sessions réellement utilisées, même sans changement d'état d'agent.
 
 ## [2026.11.66] - 2026-12-07
 

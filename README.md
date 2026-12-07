@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.11.66** · [English](README_en.md) · [Changelog](CHANGELOG.md)
+Version **2026.11.67** · [English](README_en.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK : le client [Sheprd](https://github.com/sheprd-labs/sheprd) et les profils locaux qui l'accompagnent. Le dépôt réunit les deux : le code du fork en submodule, les fichiers de configuration et les scripts à côté.
 
@@ -33,7 +33,7 @@ Le TOML local contient des identifiants et reste hors Git. Les ressources instal
 
 Dans **Réglages → Labs → Creator profiles**, « Apply PK » applique le thème, la disposition compacte et les indicateurs Orca, et ouvre Details. Si nécessaire, relancer l'app active sa fenêtre Moonframe Spaces/Details. « Restore previous » rétablit les réglages et la position Details enregistrés avant la première application ; les autres préférences, appareils et identifiants sont conservés.
 
-Les filtres Spaces séparent deux choix : les états Working, Blocked, Done, Idle et Unknown se cumulent, tandis que « Today · any status » montre le travail récent quel que soit l'état. Choisir un état retire Today, et inversement ; « All » efface les deux et ouvrir le panneau n'applique rien. Le point d'un groupe reflète les sessions affichées. En vue multi-device, chaque hôte garde sa section et ses dossiers distants, y compris `/`.
+Les filtres Spaces séparent deux choix : les états Working, Blocked, Done, Idle et Unknown se cumulent, tandis que « Today · any status » montre les sessions utilisées aujourd'hui quel que soit leur état. Choisir un état retire Today, et inversement ; « All » efface les deux et ouvrir le panneau n'applique rien. Le point d'un groupe reflète les sessions affichées. En vue multi-device, chaque hôte garde sa section et ses dossiers distants, y compris `/`.
 
 La barre **Spaces** regroupe automatiquement les sessions par dossier parent, sans créer de groupe à la main. Chaque groupe peut avoir un **lead** : clique l'étoile d'une session pour l'épingler en tête ; son étoile devient pleine et le badge lead apparaît dans l'en-tête du groupe. Les filtres d'état Working, Blocked, Done, Idle et Unknown se cumulent et masquent les groupes sans session correspondante ; « Tout afficher » les révèle. La recherche filtre sessions et groupes, et la barre repliée garde les pastilles de projet avec leur état. Une session laissée sans activité depuis une semaine s’atténue automatiquement, sans disparaître. Dans le panneau droit, **Git → Repositories** permet de choisir un dépôt local dans un dossier parent et de voir sa branche, ses modifications et ses derniers commits ; **Sessions** liste les sessions enregistrées du dossier avec leur date, et les tags Git apparaissent en pastilles colorées dans History. Quand le terminal a le focus, Tab et Maj+Tab sont transmis à OpenCode ou au programme actif.
 

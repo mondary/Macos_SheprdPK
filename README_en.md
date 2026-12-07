@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.11.66** · [Français](README.md) · [Changelog](CHANGELOG.md)
+Version **2026.11.67** · [Français](README.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK: the [Sheprd](https://github.com/sheprd-labs/sheprd) client and the local profiles that go with it. This repository holds both: the fork's source as a submodule, the configuration files and scripts beside it.
 
@@ -33,7 +33,7 @@ The local TOML contains credentials and stays out of Git. The installed Material
 
 Under **Settings → Labs → Creator profiles**, “Apply PK” applies the PK theme, compact layout and Orca indicators, and opens Details. If needed, restart the app to open its Moonframe Spaces/Details window. “Restore previous” restores the settings and Details position saved before the first application; unrelated preferences, devices and credentials are preserved.
 
-Spaces filters offer two separate choices: Working, Blocked, Done, Idle and Unknown states combine, while “Today · any status” shows recent work whatever the state. Picking a state clears Today, and vice versa; “All” clears both, and opening the panel applies nothing. A group's dot reflects the sessions shown. In the multi-device view, each host keeps its own section and remote folders, including `/`.
+Spaces filters offer two separate choices: Working, Blocked, Done, Idle and Unknown states combine, while “Today · any status” shows the sessions used today whatever their state. Picking a state clears Today, and vice versa; “All” clears both, and opening the panel applies nothing. A group's dot reflects the sessions shown. In the multi-device view, each host keeps its own section and remote folders, including `/`.
 
 The **Spaces** bar groups sessions automatically by parent folder, with no group to create by hand. Any group can have a **lead**: click a session's star to pin it at the top; its star becomes filled and the lead badge appears in the group header. Working, Blocked, Done, Idle, and Unknown status filters combine and hide groups with no matching session; Show all reveals them. Search filters sessions and groups, and the collapsed bar keeps each project tile with its agent state. A session left untouched for a week dims automatically without disappearing. In the right sidebar, **Git → Repositories** lets you select a local repository inside a parent folder and see its branch, changes, and recent commits; **Sessions** lists the folder's recorded sessions with their date, and Git tags appear as coloured pills in History. When the terminal has focus, Tab and Shift+Tab go to OpenCode or whichever program is running.
 
