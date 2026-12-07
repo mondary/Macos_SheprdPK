@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.02
+Statut : 2026.12.03
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.12.02
 ---
 
 ## Releases
+
+## [2026.12.03] - 2026-12-07
+
+### Changed
+
+- Synchronisation du fork `pk/app` sur upstream main `3689ee169` (594 commits) tout en conservant les profils et mods PK : Details, filtres Spaces, bouton Today, suivi `used_today`, versions PK/officielle, thème, groupes de projets et panneaux déplaçables. Les nouveaux correctifs amont (Details, sidebar, statut, releases) sont inclus.
 
 ## [2026.12.02] - 2026-12-07
 
