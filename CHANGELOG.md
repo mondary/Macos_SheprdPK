@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.03
+Statut : 2026.12.04
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.12.03
 ---
 
 ## Releases
+
+## [2026.12.04] - 2026-12-07
+
+### Fixed
+
+- Les commandes de déplacement de pane (droite, gauche, haut, bas) fonctionnent à nouveau : Herdr refuse un déplacement dans le même onglet, donc chaque direction échange la pane avec sa voisine immédiate et n'apparaît que lorsque cette voisine existe.
 
 ## [2026.12.03] - 2026-12-07
 
