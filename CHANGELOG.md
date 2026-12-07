@@ -21,6 +21,10 @@ Statut : 2026.12.04
 
 ## [2026.12.04] - 2026-12-07
 
+### Changed
+
+- Le compagnon `herdr-core` du bundle est réinstallé depuis la version épinglée par le fork (0.1.22) à chaque mise à jour, au lieu de rester à 0.1.13.
+
 ### Fixed
 
 - Les commandes de déplacement de pane (droite, gauche, haut, bas) fonctionnent à nouveau : Herdr refuse un déplacement dans le même onglet, donc chaque direction échange la pane avec sa voisine immédiate et n'apparaît que lorsque cette voisine existe.

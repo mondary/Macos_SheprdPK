@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.12.03** · [English](README_en.md) · [Changelog](CHANGELOG.md)
+Version **2026.12.04** · [English](README_en.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK : le client [Sheprd](https://github.com/sheprd-labs/sheprd) et les profils locaux qui l'accompagnent. Le dépôt réunit les deux : le code du fork en submodule, les fichiers de configuration et les scripts à côté.
 
@@ -50,6 +50,7 @@ Depuis `vendor/`, compiler l’app et ses compagnons :
 ```sh
 cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate --features sheprd-gpui/moonframe
 target=$(rustc --print host-tuple)
+python3 scripts/release/fetch-herdr-core.py "$target" target/release
 nearby=$(bash scripts/release/build-nearby.sh "$target")
 ../patch/update-app.sh target/release/sheprd "$nearby"
 ```

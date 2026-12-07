@@ -19,6 +19,12 @@ version=$(awk '/^## \[[0-9]+\.[0-9][0-9]\.[0-9]+\] - / { sub(/^## \[/, ""); sub(
     echo 'Expected an installed SheprdPK.app, a rebuilt sheprd and an Apple signing identity.' >&2
     exit 1
 }
+core="$build_dir/herdr-core"
+core_licenses="$build_dir/herdr-core-licenses.txt"
+[[ -x "$core" && -s "$core_licenses" ]] || {
+    echo "Missing $core or $core_licenses; run scripts/release/fetch-herdr-core.py into $build_dir first." >&2
+    exit 1
+}
 for companion in "${companions[@]}"; do
     source_bin="$build_dir/sheprd-$companion"
     if [[ "$companion" == nearby ]]; then source_bin=$nearby; fi
@@ -44,6 +50,11 @@ for companion in "${companions[@]}"; do
     codesign --force --sign "$identity" --timestamp=none "$primary"
     install -m 755 "$primary" "$legacy"
 done
+# Herdr 2's daemon is pinned with the build, like the other companions.
+rm -f -- "$candidate/Contents/MacOS/herdr-core" "$candidate/Contents/MacOS/sheprd-core"
+install -m 755 "$core" "$candidate/Contents/MacOS/herdr-core"
+codesign --force --sign "$identity" --timestamp=none "$candidate/Contents/MacOS/herdr-core"
+install -m 644 "$core_licenses" "$candidate/Contents/Resources/HERDR-CORE-LICENSES.txt"
 plutil -replace CFBundleShortVersionString -string "$version" "$candidate/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$candidate/Contents/Info.plist"
 codesign --force --sign "$identity" --timestamp=none "$candidate"
