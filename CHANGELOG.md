@@ -25,6 +25,10 @@ Statut : 2026.12.03
 
 - Synchronisation du fork `pk/app` sur upstream main `3689ee169` (594 commits) tout en conservant les profils et mods PK : Details, filtres Spaces, bouton Today, suivi `used_today`, versions PK/officielle, thème, groupes de projets et panneaux déplaçables. Les nouveaux correctifs amont (Details, sidebar, statut, releases) sont inclus.
 
+### Fixed
+
+- La pastille PK affiche le CalVer complet `2026.12.03`, sans raccourci en `26.12.3` ; l'app officielle est mise à jour vers `20261205.1` et la barre d'état affiche désormais `Official 20261205.1`.
+
 ## [2026.12.02] - 2026-12-07
 
 ### Changed
