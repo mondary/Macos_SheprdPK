@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.11.67
+Statut : 2026.12.01
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,20 @@ Statut : 2026.11.67
 ---
 
 ## Releases
+
+## [2026.12.01] - 2026-12-07
+
+### Added
+
+- Bouton **Today** dans la barre Spaces : un clic montre les sessions utilisées aujourd'hui, quel que soit leur état.
+
+### Fixed
+
+- La barre d'état et **À propos** affichent la version PK réelle (2026.12.01) au lieu de « dev » ; la pastille PK reste toujours visible.
+
+### Changed
+
+- CalVer de décembre corrigé : les versions publiées depuis le 3 décembre étaient restées en 2026.11, la série repart à 2026.12.01.
 
 ## [2026.11.67] - 2026-12-07
 
