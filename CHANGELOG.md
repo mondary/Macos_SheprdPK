@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.06
+Statut : 2026.12.07
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,16 @@ Statut : 2026.12.06
 ---
 
 ## Releases
+
+## [2026.12.07] - 2026-12-08
+
+### Changed
+
+- Synchro de `pk/app` sur upstream main `580b8278c` (211 commits) : correctifs de release du 8 décembre, Details enrichi, icônes Git, partage, Cloud et durcissements, tout en conservant les mods PK (Details/Sessions, taille de projet, graphe, lien GitHub, Spaces, Today, `used_today`, thème, groupes, panes et barre d'état).
+
+### Fixed
+
+- La fusion du panneau Details conserve l'onglet Sessions, le lien GitHub, le graphe et la pastille de taille tout en reprenant les icônes, couleurs et badges Git de l'amont ; le split Git reste monté entre les onglets.
 
 ## [2026.12.06] - 2026-12-08
 
