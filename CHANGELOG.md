@@ -4,13 +4,13 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.05
+Statut : 2026.12.06
 
 ### Phase 1 — Projet et application
 
 - [x] Profils locaux versionnés
 - [x] Panneau Git multi-dépôts et clavier Tab dans les terminaux
-- [x] Barre Moonframe : indicateurs natifs et panneau Details déplaçable
+- [x] Barre Moonframe : indicateurs natifs et panneau Details déplaçable et redimensionnable
 - [x] Dépôt parapluie avec `vendor/` en submodule
 - [ ] Landing promotionnelle bilingue `store/`
 - [ ] Présence sur le hub `Web_HubApps`
@@ -18,6 +18,12 @@ Statut : 2026.12.05
 ---
 
 ## Releases
+
+## [2026.12.06] - 2026-12-08
+
+### Fixed
+
+- Le volet **Details** (Files, Git, Sessions) se redimensionne en faisant glisser son bord intérieur, comme la barre latérale : sa largeur reste entre 240 et 640 px, il garde la taille choisie quand la fenêtre change, et chaque position (gauche ou droite) a son propre séparateur et garde sa largeur, au lieu de rester bloqué à 300 px.
 
 ## [2026.12.05] - 2026-12-08
 

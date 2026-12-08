@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.12.05** · [Français](README.md) · [Changelog](CHANGELOG.md)
+Version **2026.12.06** · [Français](README.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK: the [Sheprd](https://github.com/sheprd-labs/sheprd) client and the local profiles that go with it. This repository holds both: the fork's source as a submodule, the configuration files and scripts beside it.
 
@@ -37,7 +37,7 @@ Spaces filters offer two separate choices: Working, Blocked, Done, Idle and Unkn
 
 The **Spaces** bar groups sessions automatically by parent folder, with no group to create by hand. Any group can have a **lead**: click a session's star to pin it at the top; its star becomes filled and the lead badge appears in the group header. Working, Blocked, Done, Idle, and Unknown status filters combine and hide groups with no matching session; Show all reveals them. Search filters sessions and groups, and the collapsed bar keeps each project tile with its agent state. A session left untouched for a week dims automatically without disappearing. In the right sidebar, **Git → Repositories** lets you select a local repository inside a parent folder and see its branch, changes, and recent commits; **Sessions** lists the folder's recorded sessions with their date, and Git tags appear as coloured pills in History. When the terminal has focus, Tab and Shift+Tab go to OpenCode or whichever program is running.
 
-The bottom bar shows available provider quotas and detected system resources. The steaming cup indicates that sleep is being prevented. Click the version number to open About or check for updates. A local build can check official releases without installing them. The **Details** button stays in the upper-right; its icon shows whether the pane is hidden, right of the tabs, or left between the workspaces and tabs. Click to cycle through these three states, which are kept at the next launch.
+The bottom bar shows available provider quotas and detected system resources. The steaming cup indicates that sleep is being prevented. Click the version number to open About or check for updates. A local build can check official releases without installing them. The **Details** button stays in the upper-right; its icon shows whether the pane is hidden, right of the tabs, or left between the workspaces and tabs. Click to cycle through these three states, which are kept at the next launch. Drag the pane's inner edge to widen or narrow it, like the sidebar.
 
 In **Git → History**, the **GitHub** button opens the selected repository from its GitHub `origin` remote, configured over HTTPS or SSH.
 
