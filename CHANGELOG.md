@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.07
+Statut : 2026.12.08
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.12.07
 ---
 
 ## Releases
+
+## [2026.12.08] - 2026-12-09
+
+### Added
+
+- Un **cmd-clic** sur une page HTML imprimée dans un terminal (`report.html`) l'ouvre rendue dans le navigateur du système au lieu de montrer le code dans l'éditeur ; les liens URL s'ouvraient déjà au cmd-clic.
 
 ## [2026.12.07] - 2026-12-08
 
