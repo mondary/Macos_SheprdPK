@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.08
+Statut : 2026.12.09
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.12.08
 ---
 
 ## Releases
+
+## [2026.12.09] - 2026-12-10
+
+### Added
+
+- Une **preview de l'icône du projet** apparaît en bas du volet Details : `icon.png` à la racine du checkout (ou du dépôt/worktree principal quand un worktree lié n'en a pas) est copié dans le cache d'images par le provider `gitcounts`, puis affiché en `contain` sur le fond de la sidebar.
 
 ## [2026.12.08] - 2026-12-09
 
