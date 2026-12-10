@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.09
+Statut : 2026.12.10
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.12.09
 ---
 
 ## Releases
+
+## [2026.12.10] - 2026-12-11
+
+### Fixed
+
+- Le volet Details (Files/Git/Sessions) monte à nouveau : le composant `commit-graph` du toolkit manquait après la synchro Moonframe, ce qui faisait échouer tout le panneau. Une copie est désormais embarquée dans les composants de l'app.
 
 ## [2026.12.09] - 2026-12-10
 
