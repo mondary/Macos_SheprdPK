@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.12
+Statut : 2026.12.13
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.12.12
 ---
 
 ## Releases
+
+## [2026.12.13] - 2026-12-15
+
+### Fixed
+
+- Les raccourcis projet précédent/suivant (Cmd+Opt+↑/↓) restent désormais dans le filtre Today de Spaces : quand Today est affiché, ils ne parcourent que les projets d'aujourd'hui au lieu d'en focaliser un autre et de le marquer comme utilisé aujourd'hui. Une recherche continue de parcourir toutes les sessions, donc le périmètre suit la liste affichée.
 
 ## [2026.12.12] - 2026-12-15
 
