@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.11
+Statut : 2026.12.12
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,18 @@ Statut : 2026.12.11
 ---
 
 ## Releases
+
+## [2026.12.12] - 2026-12-15
+
+### Changed
+
+- Synchro de `pk/app` sur upstream main `537f85ba8` (1 821 commits, incluant la stable officielle `20261211.129` et la ligne beta jusqu'à `20261214.249`) : tous les correctifs et features upstream sont dans le build PK (CI sur la branche par défaut dans Details, nouveaux layouts Moonframe, annonces/review/remote-signing, etc.).
+- Les apports upstream intégrés au passage : déplacement directionnel des panes (`#1816`), split Details par côté (`#2066`), provider d'icônes Material (désormais natif Rust, sans `material.py`), refactor du store navigateur et nouvel À propos.
+
+### Fixed
+
+- Toutes les features PK sont conservées après la synchro : groupes/Today/recherche/filtres de statut Spaces et pastilles de version PK, icône du projet en bas de Details, onglet Sessions, pastille de taille du projet, graphe de commits et lien GitHub, Details redimensionnable (240–640 px) avec bouton fixe, thème/profil créateur PK, profil/état/socket/fichiers isolés PK, cmd-clic HTML rendu, sonde Edge Light, keep-awake au lancement et clic version PK séparé.
+- Le profil Moonframe local ne surcharge plus le provider `material` avec `material.py` : le provider natif de l'app lit directement `~/.config/sheprd-moonframe/material`.
 
 ## [2026.12.11] - 2026-12-11
 
