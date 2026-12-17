@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.13
+Statut : 2026.12.14
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.12.13
 ---
 
 ## Releases
+
+## [2026.12.14] - 2026-12-17
+
+### Fixed
+
+- L'icône du projet en bas du volet Details se met à jour quand `icon.png` change : le provider `gitcounts` copie désormais l'icône dans le cache d'images sous un nom versionné par son contenu. L'app gardant en mémoire chaque image déjà dessinée sous son chemin, remplacer le fichier au même chemin laissait l'ancienne icône affichée jusqu'au redémarrage ; un nouveau chemin fait charger la nouvelle icône tout de suite.
 
 ## [2026.12.13] - 2026-12-15
 

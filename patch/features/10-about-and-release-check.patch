@@ -594,13 +594,38 @@ index 8caa46bae..ac9e217a3 100644
  fn check_with(
 diff --git a/docs/pk/CHANGELOG.md b/docs/pk/CHANGELOG.md
 new file mode 100644
-index 000000000..b27f5f9ba
+index 000000000..1531bec5a
 --- /dev/null
 +++ b/docs/pk/CHANGELOG.md
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,104 @@
 +# SheprdPK changelog
 +
 +Local fork versions; upstream release notes are generated separately.
++
++## [2026.12.14] - 2026-12-17
++
++### Fixed
++
++- The project icon at the foot of Details follows a changed `icon.png`: the `gitcounts` provider now copies it under a content-versioned cache name, so the app draws the new icon instead of its cached old path.
++
++## [2026.11.15] - 2026-11-30
++
++### Fixed
++
++- The Details Files tab follows the focused workspace folder again: the files provider asks the running SheprdPK app for the focused workspace, instead of the official app or stale snapshots.
++- The local Details profile copy is back in sync with the built-in pane, so its Reveal button on the Files tab is active.
++
++## [2026.11.14] - 2026-11-30
++
++### Added
++
++- Reveal button on the Details Files tab, opening the browsed folder in Finder or the file manager without needing Git.
++
++## [2026.11.13] - 2026-11-30
++
++### Fixed
++
++- Keep the Orca agent mark before grouped project names, as on every workspace row.
 +
 +## [2026.11.12] - 2026-11-25
 +
