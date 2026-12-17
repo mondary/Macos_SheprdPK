@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.14
+Statut : 2026.12.15
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,17 @@ Statut : 2026.12.14
 ---
 
 ## Releases
+
+## [2026.12.15] - 2026-12-17
+
+### Changed
+
+- Synchro de `pk/app` sur upstream main `07ffd544` (302 commits, incluant les releases officielles `v20261215.266` et `v20261216.286`) : tous les correctifs et features upstream récents sont dans le build PK tout en conservant toutes les features PK (groupes/Today/recherche/filtres de statut Spaces, volet Details et icône, pastille de taille du projet, graphe de commits et lien GitHub, barre d'état PK, thème/profil créateur PK, profil/état/socket/fichiers isolés PK).
+- Le mod Spaces PK est conservé face à la réécriture upstream du header `worktrees`, afin de garder l'interface et les filtres PK.
+
+### Fixed
+
+- Toutes les features PK sont conservées après résolution des conflits de synchro (filtres de statut/Today Spaces, champs `workspace_status_filter` et `project_size` du Stamp, traductions MB, tests).
 
 ## [2026.12.14] - 2026-12-17
 

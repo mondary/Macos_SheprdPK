@@ -1,6 +1,6 @@
 # SheprdPK
 
-Version **2026.12.14** · [English](README_en.md) · [Changelog](CHANGELOG.md)
+Version **2026.12.15** · [English](README_en.md) · [Changelog](CHANGELOG.md)
 
 SheprdPK : le client [Sheprd](https://github.com/sheprd-labs/sheprd) et les profils locaux qui l'accompagnent. Le dépôt réunit les deux : le code du fork en submodule, les fichiers de configuration et les scripts à côté.
 
@@ -45,14 +45,14 @@ Dans **Git → History**, le bouton **GitHub** ouvre le dépôt sélectionné à
 
 Les [patches par fonctionnalité](patch/FEATURES.md) se vérifient sur la base amont avant de construire. Pour une nouvelle release, tester les patches un par un et contrôler l’interface PK avant de remplacer le bundle.
 
-Depuis `vendor/`, compiler l’app et ses compagnons :
+Depuis `vendor/target/pk-app/` (checkout `pk/app`), compiler l’app et ses compagnons :
 
 ```sh
 cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate --features sheprd-gpui/moonframe
 target=$(rustc --print host-tuple)
 python3 scripts/release/fetch-herdr-core.py "$target" target/release
 nearby=$(bash scripts/release/build-nearby.sh "$target")
-../patch/update-app.sh target/release/sheprd "$nearby"
+../../../patch/update-app.sh target/release/sheprd "$nearby"
 ```
 
 Le script met à jour `~/Applications/SheprdPK.app`, conserve une copie de l'ancienne version et relance l'app et son service distant sans fermer les terminaux. Il lance ensuite `patch/clean-builds.sh` pour libérer les artefacts de build (environ 6 Go d'incrémental) ; `debug` supprime tous les artefacts dev en gardant le release, `all` supprime aussi le release. Ne jamais lancer `cargo clean` depuis `vendor/` : `vendor/target` contient aussi les checkouts `pk-app` et `pr-*`.
