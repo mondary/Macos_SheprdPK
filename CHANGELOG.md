@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.17
+Statut : 2026.12.18
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.12.17
 ---
 
 ## Releases
+
+## [2026.12.18] - 2026-12-19
+
+### Added
+
+- Chaque groupe Spaces accepte plusieurs leads : cliquer l'étoile d'une session l'ajoute aux leads du groupe (en tête, badge `lead`) sans retirer les autres, et un clic sur une étoile pleine la retire ; les anciens leads uniques sont relus automatiquement.
 
 ## [2026.12.17] - 2026-12-19
 
