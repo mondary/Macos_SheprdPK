@@ -13,7 +13,7 @@
 # names with `{ root = "<path>" }`: the focused worktree's. Plain bash (3.2
 # or later): every string goes through `jstr`.
 
-POLL=3  # seconds between looks
+POLL=10  # seconds between looks
 MAX=80  # commits kept
 
 APP_PROJECT=${MOONFRAME_PROJECT:-}

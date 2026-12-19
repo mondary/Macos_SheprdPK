@@ -24,7 +24,7 @@ import sys
 import time
 from pathlib import Path
 
-POLL = 3.0
+POLL = 10.0
 TIMEOUT = 3
 
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")) / "sheprd" / "images"

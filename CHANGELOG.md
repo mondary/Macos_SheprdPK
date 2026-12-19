@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.16
+Statut : 2026.12.17
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.12.16
 ---
 
 ## Releases
+
+## [2026.12.17] - 2026-12-19
+
+### Changed
+
+- Optimisations performances sans retirer de fonctionnalités : l'état Moonframe n'est reconstruit que lorsqu'il change, les sondages d'arrière-plan sont espacés (charge 5 s, ports 10 s, Details 10 s/30 s, Git 10 s/60 s, icônes Material 30 s, fournisseurs PK 10 s/60 s), les animations sont plafonnées à 20 i/s et le cache d'images du terminal à 128 Mo.
 
 ## [2026.12.16] - 2026-12-19
 

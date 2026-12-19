@@ -23,7 +23,7 @@
 # python: every string goes through `jstr`.
 
 USER_HOME=${HOME:-$USERPROFILE}
-POLL=3             # seconds between looks
+POLL=10             # seconds between looks
 MAX_ENTRIES=500    # entries listed per folder
 MAX_OPEN=100       # folders listed besides the root
 HIDDEN=".git .DS_Store"   # never listed, as an editor hides them

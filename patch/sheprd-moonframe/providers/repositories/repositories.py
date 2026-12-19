@@ -9,8 +9,8 @@ import time
 from collections import deque
 from urllib.parse import quote
 
-POLL = 3
-SCAN_INTERVAL = 12
+POLL = 10
+SCAN_INTERVAL = 60
 MAX_DIRS = 3000
 MAX_DEPTH = 5
 MAX_REPOS = 24
