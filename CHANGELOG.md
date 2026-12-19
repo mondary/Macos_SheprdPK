@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.19
+Statut : 2026.12.20
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.12.19
 ---
 
 ## Releases
+
+## [2026.12.20] - 2026-12-19
+
+### Added
+
+- Le français apparaît dans **Réglages > Langue** (`Système (Français)` et `Français`) : catalogue `locales/fr` avec le nom de la langue et les libellés principaux des Réglages et de la page Général, en complément de la traduction de Spaces.
 
 ## [2026.12.19] - 2026-12-19
 
