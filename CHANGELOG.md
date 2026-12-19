@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.15
+Statut : 2026.12.16
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.12.15
 ---
 
 ## Releases
+
+## [2026.12.16] - 2026-12-19
+
+### Added
+
+- Le bouton épingle de chaque groupe Spaces garde le projet visible dans le filtre Today même si aucune de ses sessions n'a été lancée dans la journée ; l'état est mémorisé entre les lancements et ne contourne pas les filtres d'état.
 
 ## [2026.12.15] - 2026-12-17
 
