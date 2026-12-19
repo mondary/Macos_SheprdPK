@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.18
+Statut : 2026.12.19
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,12 @@ Statut : 2026.12.18
 ---
 
 ## Releases
+
+## [2026.12.19] - 2026-12-19
+
+### Added
+
+- Traduction française de Spaces via `ui.t` et les catalogues `moonframe/app/locales/{en-US,fr}/worktrees.ftl` : titres, filtres, recherche, groupes, leads, épingles et infobulles s'affichent en français quand la langue système est le français, avec l'anglais en repli.
 
 ## [2026.12.18] - 2026-12-19
 
