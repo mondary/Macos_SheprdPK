@@ -4,7 +4,7 @@ Historique du projet SheprdPK : le fork Sheprd (`vendor/`) et les profils locaux
 
 ## TODO — Roadmap
 
-Statut : 2026.12.20
+Statut : 2026.12.21
 
 ### Phase 1 — Projet et application
 
@@ -18,6 +18,14 @@ Statut : 2026.12.20
 ---
 
 ## Releases
+
+## [2026.12.21] - 2026-12-22
+
+### Changed
+
+- Synchro de `pk/app` sur la stable officielle `v20261220.350` (200 commits depuis `07ffd544`, seule stable de l'intervalle) : les correctifs et fonctionnalités upstream jusqu'au 20 décembre (API Luau nommée `sheprd.*` avec les alias `herdr` conservés, ordre des lignes de la barre latérale par glisser, refonte du Settled Stream, notes de version au clic sur le numéro, réglages de largeur et de zone de préhension des barres de défilement, etc.) tout en conservant toutes les features PK (Spaces/Today/recherche/filtres et traductions FR, volet Details et icône, barre d'état PK, profil créateur PK, boutons compacts de la barre latérale).
+- Le bouton compact PK (icône terminal) est conservé pour l'action Nouveau de la barre latérale, à la place du bouton texte `New ▾` et de son chevron de choix d'espace ajoutés par upstream.
+- `vendor/docs/pk/CHANGELOG.md` rattrapé avec les entrées 2026.12.16 à 2026.12.20 : la barre d'état, À propos et le panneau de mise à jour affichent désormais la version réelle du build (`PK 2026.12.21`) au lieu de rester bloqués sur `PK 2026.12.15`.
 
 ## [2026.12.20] - 2026-12-19
 
